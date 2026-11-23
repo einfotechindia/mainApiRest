@@ -1116,6 +1116,10 @@ async function selectionResult(betData) {
     // teen8 (Teenpatti Open) — 27 card: player n ke card jagah n, n+9, n+18 pe; dealer ke 9, 18, 27 pe.
     // sid 1-8 "Player n": result ke win ("1,3,7,8") me n ho to jeet. sid 9-16 "Pair plus n": newdesc ke doosre
     // hisse me "n : Pair / Flush / Straight / Trio / Straight Flush" ho to 1 / 4 / 6 / 30 / 40 guna.
+    // sid 17-24 "Total n": player n ke teen card ka jod (A = 1, J = 11, Q = 12, K = 13) dealer ke jod se zyada ho to jeet,
+    //   kam ho to haar, barabar ho to paisa wapas. Jod cards se khud nikala jata hai aur provider ke likhe jod
+    //   (newdesc ka teesra hissa "1 : 9 | 2 : 31 … ~Dealer : 28") se milaya jata hai; na mile to paisa wapas.
+    // sid 25-28 "Any Colour / Straight / Trio / Straight Flush": newdesc ke chauthe hisse me "Any … : Yes" ho to jeet.
     if (betData.casinoType == "teen8") {
       const resultDetails = betData.resultDetails ? betData.resultDetails : {};
       const tableCards = String(resultDetails.cards || "").split(",").map((card) => card.trim()).filter((card) => card && card != "1");
@@ -1145,6 +1149,44 @@ async function selectionResult(betData) {
           returnAmount = stake * pairPlusPayout[hand];
         } else {
           returnAmount = 0;
+        }
+      } else if (sid >= 17 && sid <= 24) {
+        const playerNo = sid - 16;
+        const pointOf = (card) => {
+          const rank = String(card).toUpperCase().replace(/(SS|HH|DD|CC)$/, "");
+          const points = { A: 1, J: 11, Q: 12, K: 13 }[rank] || Number(rank);
+          return points >= 1 && points <= 13 ? points : NaN;
+        };
+        // hand h (1-8 player, 9 dealer) ke card: jagah h, h + 9, h + 18
+        const totalOf = (hand) => pointOf(tableCards[hand - 1]) + pointOf(tableCards[hand + 8]) + pointOf(tableCards[hand + 17]);
+        const playerTotal = totalOf(playerNo);
+        const dealerTotal = totalOf(9);
+        // provider ka likha jod: "1 : 9 | 2 : 31 | 3 : 19 | 4 : 16~5 : 19 | 6 : 18 | 7 : 31 | 8 : 30~Dealer : 28"
+        const written = {};
+        String(String(resultDetails.newdesc || "").split("#")[2] || "").split(/[|~]/).forEach((value) => {
+          const match = value.trim().match(/^(\d|Dealer)\s*:\s*(\d+)$/i);
+          if (match) written[match[1].toLowerCase()] = Number(match[2]);
+        });
+        if (!(playerTotal > 0) || !(dealerTotal > 0) || written[String(playerNo)] !== playerTotal || written.dealer !== dealerTotal) {
+          returnAmount = 0; // cards aur provider ka jod alag: bharosa nahi, paisa wapas
+        } else if (playerTotal > dealerTotal) {
+          returnAmount = betData.profit;
+        } else if (playerTotal < dealerTotal) {
+          returnAmount = betData.loss;
+        } else {
+          returnAmount = 0; // barabar: paisa wapas
+        }
+      } else if (sid >= 25 && sid <= 28) {
+        const anyName = { 25: "ANY COLOUR", 26: "ANY STRAIGHT", 27: "ANY TRIO", 28: "ANY STRAIGHT FLUSH" }[sid];
+        const parts = String(resultDetails.newdesc || "").split("#");
+        if (parts.length < 4) {
+          returnAmount = 0; // result me ye hissa hi nahi: paisa wapas
+        } else {
+          const came = parts[3].split("|").map((value) => value.trim().toUpperCase()).some((value) => {
+            const match = value.match(/^(ANY [A-Z ]+?)\s*:\s*YES$/);
+            return match && match[1].trim() == anyName;
+          });
+          returnAmount = came ? betData.profit : betData.loss;
         }
       } else {
         returnAmount = 0;

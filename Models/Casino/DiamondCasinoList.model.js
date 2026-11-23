@@ -86,6 +86,12 @@ let DiamondCasinoListSchema = new Schema({
     type: Number,
     default: () => Date.now(),
   },
+  // custom odds are only for casinos with FIXED odds (set by scripts/classifyCasinoOdds.js after watching the feeds);
+  // where the rates move during the game, or the casino pays by its own table, this stays false
+  customOddsAllowed: {
+    type: Boolean,
+    default: false,
+  },
   // custom odds (panel > Odds Setting): { "<selection key>": "<rate>" }, see Helpers/CasinoCustomOdds.js
   selectionIdArray: {},
   // names of the selections that have a custom rate, kept so the panel can still show a rate whose selection is not

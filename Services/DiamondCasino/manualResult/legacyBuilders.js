@@ -200,8 +200,13 @@ const FORMS = {
   mogambo: {
     field: "card", suits: "usual", slots: [slot("Daga / Teja 1"), slot("Daga / Teja 2"), slot("Mogambo")],
     build: ({ cards }) => {
-      // Mogambo wins when his card is higher than both of the others (A is the highest)
-      const mogamboWins = cards[2].high > cards[0].high && cards[2].high > cards[1].high;
+      // Mogambo wins when his card is higher than both of the others (A is the highest); the same rank is decided by
+      // the suit (spade > heart > club > diamond), as in casinoRules/mogambo.js. The very same card (several decks) is
+      // the provider's call.
+      const power = (card) => card.high * 10 + { spade: 4, heart: 3, club: 2, diamond: 1 }[card.suit];
+      const best = Math.max(power(cards[0]), power(cards[1]));
+      if (power(cards[2]) == best) undecided("Mogambo's card is the same as a Daga / Teja card");
+      const mogamboWins = power(cards[2]) > best;
       const name = mogamboWins ? "Mogambo" : "Daga/Teja";
       return { win: mogamboWins ? "1" : "2", winnat: name, rdesc: `${name}#${sumLow(cards)}` };
     },

@@ -455,7 +455,8 @@ const checkCasinoOddsByRule = async (rule, casinoApiData, bodyData, casinoData =
     return returnResponse("error", "Odds are expired please do bet again");
   }
 
-  const oddsDifference = casinoData.setting && casinoData.setting.oddsDifference ? Number(casinoData.setting.oddsDifference) : 0;
+  // rule.ignoreOddsDifference: a casino whose page has always shown and sent the provider's rate as it is (abj)
+  const oddsDifference = !rule.ignoreOddsDifference && casinoData.setting && casinoData.setting.oddsDifference ? Number(casinoData.setting.oddsDifference) : 0;
   let rate = Number(isLay ? selection.lay : selection.back);
   // rounded to 2 places so 2.1 - 0.05 is 2.05, not 2.0500000000000003
   if (!isLay && oddsDifference) rate = Math.round((rate - oddsDifference) * 100) / 100;
@@ -818,11 +819,12 @@ let checkCasinoOdds = async (casinoApiData, bodyData, casinoData = {}) => {
   }
 
   // teen8 (Teenpatti Open) — 8 player dealer ke khilaf. sid 1-8 "Player n", sid 9-16 "Pair plus n".
-  // betFor us selection ka naam (nation) ho. "Total n" aur "Any ..." wali bets abhi band hain
-  // (unka rule pakka nahi hai), taaki galat settlement na ho.
+  // sid 17-24 "Total n" (player ka jod dealer ke jod se zyada: jeet, barabar: paisa wapas),
+  // sid 25-28 "Any Colour / Straight / Trio / Straight Flush" (result me "Any … : Yes").
+  // betFor us selection ka naam (nation) ho. Settlement: diamondResult.Controller.js ka teen8 hissa.
   if (casinoType == "teen8") {
     finalData.rate = Number(finalData.rate);
-    if (!(Number(finalData.sid) >= 1 && Number(finalData.sid) <= 16)) {
+    if (!(Number(finalData.sid) >= 1 && Number(finalData.sid) <= 28)) {
       return returnResponse("error", "This bet is not available");
     }
     if (!finalData.nation || bodyData.betFor != finalData.nation) {

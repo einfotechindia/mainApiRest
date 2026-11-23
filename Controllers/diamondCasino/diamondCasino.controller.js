@@ -87,6 +87,16 @@ const updateDiamondCasino = async (req, res) => {
     return SendResponse(res, "error", "event id is required");
   }
 
+  // own rates can be saved only for a casino with fixed odds
+  const hasCustomRate = bodyData.selectionIdArray && typeof bodyData.selectionIdArray === "object" &&
+    Object.values(bodyData.selectionIdArray).some((rate) => Number(rate) > 0);
+  if (hasCustomRate) {
+    const current = await DiamondCasinoService.getDiamondCasinoByEventId(bodyData.eventId);
+    if (!current.data || current.data.customOddsAllowed !== true) {
+      return SendResponse(res, "error", "Custom odds are only for casinos with fixed odds");
+    }
+  }
+
   let casinoData = await DiamondCasinoService.updateDiamondCasino(bodyData);
   
   return SendResponse(
@@ -246,7 +256,8 @@ const casinoBetPlace = async (req, res) => {
       let casinoLiveData = casinoAPIData.data;
       // custom odds saved for this casino (panel > Odds Setting) replace the provider's back rates before the check,
       // so the bet is accepted and saved at the rate the player was shown
-      if (casinoLiveData.data && casinoLiveData.data.data) {
+      // only for casinos marked as fixed-odds (customOddsAllowed); where the rates move the provider's rate always stands
+      if (casinoData.customOddsAllowed === true && casinoLiveData.data && casinoLiveData.data.data) {
         require("../../Helpers/CasinoCustomOdds").applyCustomOdds(casinoLiveData.data.data, casinoData.selectionIdArray, casinoData.shortName);
       }
       checkOddsCasinoData = await DiamondCasinoService.checkCasinoOdds(
