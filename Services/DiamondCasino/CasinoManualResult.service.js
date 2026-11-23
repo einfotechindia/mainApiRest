@@ -22,6 +22,7 @@ const casinoBetModel = require("../../Models/BetsList/CasinoBetsList.model");
 const diamondCasinoList = require("../../Models/Casino/DiamondCasinoList.model");
 const CasinoManualResultModel = require("../../Models/Casino/CasinoManualResult.model");
 const casinoRules = require("./casinoRules");
+const cardForms = require("./manualResult/cardForms");
 
 // required lazily: the result controller is large and requires many modules itself
 const resultController = () => require("../../Controllers/diamondCasino/diamondResult.Controller");
@@ -132,6 +133,23 @@ const buildResultDetails = (form, input, roundId, user) => {
   return details;
 };
 
+// cards-only input -> the result object: the cards (and winner / number where the form has one), nothing else.
+// manualCards makes selectionResult settle these bets with the rule file's own calculation from the cards.
+const buildCardDetails = (form, casinoType, input, roundId, user) => {
+  const picked = cardForms.build(casinoType, input);
+  return {
+    ...form.fixed,
+    ...picked,
+    win: picked.win === undefined ? "0" : picked.win,
+    mid: String(roundId),
+    mtime: moment().format("M/D/YYYY h:mm:ss A"),
+    manual: true,
+    manualCards: true,
+    manualBy: user.username || user.name || String(user.userId || ""),
+    manualAt: Date.now(),
+  };
+};
+
 const voidDetails = (roundId, user) => ({
   mid: String(roundId),
   win: "void",
@@ -188,8 +206,14 @@ const betRow = (bet) => ({
 const settleDryRun = async (bets, casinoType, resultDetails) => {
   const { selectionResult, showResultConvert } = resultController();
   const isVoid = resultDetails.manualVoid === true;
+  const isCards = resultDetails.manualCards === true;
   let showResult = "Cancelled (stake back)";
-  if (!isVoid) {
+  if (isCards) {
+    const form = cardForms.get(casinoType);
+    const cardsText = cardForms.display(casinoType, resultDetails[form.field]);
+    const winner = form.win && resultDetails.win !== "0" || (form.win && form.win.required) ? (form.win.options.find(([value]) => value === String(resultDetails.win)) || [])[1] : "";
+    showResult = [winner, cardsText].filter((part) => part).join(" | ");
+  } else if (!isVoid) {
     showResult = await showResultConvert({ ...resultDetails });
     showResult = showResult === undefined || showResult === null ? "" : String(showResult);
   }
@@ -203,7 +227,12 @@ const settleDryRun = async (bets, casinoType, resultDetails) => {
     amount = Number(amount);
     if (Number.isNaN(amount)) amount = 0;
     const row = { ...betRow(bet), profitLoss: round2(amount), check: "" };
-    if (!isVoid) {
+    if (isCards) {
+      // the amount above already is the calculation from the cards; undefined = the cards cannot decide this bet
+      let decided;
+      try { decided = rule && typeof rule.expect == "function" ? rule.expect({ ...bet }, { ...resultDetails }) : undefined; } catch (error) { decided = undefined; }
+      row.check = decided === undefined || decided === null || Number.isNaN(Number(decided)) ? "undecided" : "cards";
+    } else if (!isVoid) {
       // independent check from the cards, where the rule file has one
       if (rule && typeof rule.expect == "function") {
         let expected;
@@ -219,7 +248,13 @@ const settleDryRun = async (bets, casinoType, resultDetails) => {
     }
     rows.push(row);
   }
-  if (!isVoid) {
+  if (isCards) {
+    const undecided = rows.filter((row) => row.check == "undecided").length;
+    if (undecided > 0) {
+      warnings.push(`${undecided} bet(s) cannot be decided from these cards alone (for example equal ranks that the provider separates by suit). Pick the winner if the form has one, or use the full form.`);
+    }
+    info.push("Cards only: every bet is settled by this casino's own calculation from the cards.");
+  } else if (!isVoid) {
     if (rows.every((row) => row.profitLoss == 0)) {
       warnings.push("Every bet gets its stake back with this result: the result was not understood (check the spelling of every field against the examples).");
     }
@@ -243,6 +278,8 @@ const settleDryRun = async (bets, casinoType, resultDetails) => {
     rows,
     warnings,
     info,
+    // cards-only results with an undecided bet can never be declared (not even with the warnings accepted)
+    blocked: isCards && rows.some((row) => row.check == "undecided"),
     previewHash,
     summary: {
       betsCount: rows.length,
@@ -259,6 +296,7 @@ const buildFromBody = async (bodyData, round, user) => {
   if (bodyData.void === true) return voidDetails(bodyData.roundId, user);
   const form = await formOf(round.casinoType);
   if (!form.fixed.gtype) form.fixed.gtype = round.casinoType;
+  if (bodyData.cards) return buildCardDetails(form, round.casinoType, bodyData.cards, bodyData.roundId, user);
   return buildResultDetails(form, bodyData.result || {}, bodyData.roundId, user);
 };
 
@@ -311,6 +349,7 @@ const pendingRounds = async (bodyData) => {
     waitingSettlement: Number(round.partially) == 1,
     canDeclare: !round.isVirtual && now - Number(round.lastBetAt || now) >= MIN_ROUND_AGE_MS,
     hasRule: !!casinoRules.get(round.casinoType),
+    hasCardForm: !!cardForms.get(round.casinoType),
   })));
 };
 
@@ -334,6 +373,8 @@ const roundDetail = async (bodyData) => {
       totalStake: round2(round.bets.reduce((sum, bet) => sum + Number(bet.amount || 0), 0)),
     },
     form,
+    // null = this casino has no cards-only form (use the full form)
+    cardForm: cardForms.describe(round.casinoType),
   });
 };
 
@@ -408,6 +449,7 @@ const declare = async (bodyData, user, ip) => {
     if (dryRun.previewHash != bodyData.previewHash) {
       return returnResponse("error", "The bets or the result changed after the preview, please preview again");
     }
+    if (dryRun.blocked) return returnResponse("error", "These cards cannot decide every bet: use the full form for this round", { warnings: dryRun.warnings });
     const blocking = dryRun.warnings.length > 0 && bodyData.acceptWarnings !== true && resultDetails.manualVoid !== true;
     if (blocking) return returnResponse("error", "The preview has warnings: confirm them to declare", { warnings: dryRun.warnings });
 

@@ -1033,6 +1033,13 @@ async function selectionResult(betData) {
   if (betData.resultDetails && betData.resultDetails.manualVoid === true) {
     return 0;
   }
+  // manual result given as cards only (Services/DiamondCasino/manualResult/cardForms.js): the rule file's own
+  // calculation from the cards settles the bet; anything it cannot decide gets the stake back
+  if (betData.resultDetails && betData.resultDetails.manualCards === true) {
+    const cardRule = casinoRules.get(betData.casinoType);
+    const cardAmount = cardRule && typeof cardRule.expect == "function" ? cardRule.expect(betData, betData.resultDetails) : undefined;
+    return cardAmount === undefined || cardAmount === null || Number.isNaN(Number(cardAmount)) ? 0 : Number(cardAmount);
+  }
   let isVirtual = betData.isVirtual ? betData.isVirtual : false;
   let returnAmount = 0;
   if (!isVirtual) {
