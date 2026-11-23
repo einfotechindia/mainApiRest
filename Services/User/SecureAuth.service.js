@@ -273,6 +273,7 @@ const startTelegramPolling = () => {
   const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   (async () => {
     let offset = 0;
+    let failures = 0; // failures in a row: each one doubles the pause (up to 5 minutes), so a limited bot is left alone
     for (;;) {
       try {
         const holder = await client.get("secureAuth:tgPoll");
@@ -283,9 +284,18 @@ const startTelegramPolling = () => {
           offset = update.update_id + 1;
           try { await handleTelegramUpdate(update); } catch (error) { console.log("[secureAuth] telegram update failed:", error.message); }
         }
+        // health of the poller, readable without the process log: redis key secureAuth:tgPollState
+        await client.set("secureAuth:tgPollState", JSON.stringify({ ok: true, at: new Date().toISOString(), updates: data && Array.isArray(data.result) ? data.result.length : 0 }), "EX", 3600);
+        failures = 0;
+        await wait(1000); // never a tight loop, whatever Telegram answers
       } catch (error) {
+        // 429: Telegram says how long to stay away (retry_after seconds)
+        const retryAfter = Number(error && error.response && error.response.data && error.response.data.parameters ? error.response.data.parameters.retry_after : 0);
         console.log("[secureAuth] telegram polling:", Telegram.failText(error));
-        await wait(10000);
+        try { await client.set("secureAuth:tgPollState", JSON.stringify({ ok: false, at: new Date().toISOString(), error: Telegram.failText(error) }), "EX", 3600); } catch (_) { /* redis down: nothing to record */ }
+        failures += 1;
+        const backoff = Math.min(300, 15 * Math.pow(2, failures - 1));
+        await wait(Math.max(retryAfter + 2, backoff) * 1000);
       }
     }
   })();
