@@ -98,6 +98,34 @@ const checkCasinoData = async (bodyData) => {
   return returnResponse("success", "data fetched", casinoData);
 };
 
+// roulette wale casino — sab ka feed, selection aur rule ek jaisa hai (VIP Roulette, Beach Roulette, Roulette 13).
+// roulette11 aur roulette12 me lay rate bhi aata hai (sub[].l); roulette13 me lay 0 hai, to wahan lay reject hoti hai.
+const rouletteCasinos = ["roulette11", "roulette12", "roulette13"];
+
+// Teenpatti Poison (One Day, 20-20) — 4 market, har ek ka apna subtype:
+// Player A / Player B, Poison Even / Odd, Poison Red / Black, Poison Spade / Heart / Diamond / Club
+const poisonCasinos = ["poison", "poison20"];
+
+// Wo casino jinme har market ka apna subtype hota hai aur betFor me wahi subtype aata hai:
+//   poison / poison20, teen33 (Instant Teenpatti 3.0), teen41 / teen42 (Queen / Jack Top Open),
+//   aaa2 (Amar Akbar Anthony 2), teenmuf (Muflis), teen20b / teen20c (20-20 Teenpatti B / C)
+const subtypeMarketCasinos = [...poisonCasinos, "teen33", "teen41", "teen42", "aaa2", "teenmuf", "teen20b", "teen20c"];
+
+// In market me saare selection ek saath haar sakte hain (Pair Plus dono na aaye, Top 9 na bane,
+// total 21 ya tie ho), isliye exposure me "koi nahi jeeta" wala case bhi ginna zaroori hai.
+const allCanLoseSubtypes = ["Pair", "Pair1", "top9", "uo", "Total", "Total1"];
+
+// joker20 (Teenpatti Joker 20-20) — feed me saare Joker selection ka ek hi subtype ("joker20f") aata hai,
+// isliye market betFor se pehchana jata hai (frontend yahi naam bhejta hai) aur sid se jaancha jata hai.
+const joker20Markets = {
+  winner: [1, 2],          // Player A / Player B
+  oddEven: [3, 4],         // Joker Even / Joker Odd
+  color: [5, 6],           // Joker Red / Joker Black
+  suit: [7, 8, 9, 10],     // Joker Spade / Heart / Diamond / Club
+};
+
+const casinoRules = require("./casinoRules");
+
 const finalOddsDataDeconstruct = async (
   oddsData,
   casinoType,
@@ -359,6 +387,39 @@ const finalOddsDataDeconstruct = async (
    }
   
 
+  // joker20 — betFor wale market ke selection; har market me koi ek zaroor jeetta hai
+  if (casinoType == "joker20") {
+    const marketSids = joker20Markets[bodyData.betFor] ? joker20Markets[bodyData.betFor] : [];
+    filteredData = oddsData.filter((item) => marketSids.includes(Number(item.sid)));
+  }
+
+  // subtype wale casino — ek market (subtype) ke saare selection
+  if (subtypeMarketCasinos.includes(casinoType)) {
+    filteredData = oddsData.filter((item) => item.subtype === bodyData.betFor);
+    if (allCanLoseSubtypes.includes(bodyData.betFor)) {
+      filteredData.push({ sid: "lose", nat: "lose" });
+    }
+  }
+
+  // dolidana — ek market (subtype) ke saare selection. Any Pair aur Particular Pair me
+  // "koi nahi jeeta" bhi ho sakta hai, isliye "lose" wali entry.
+  if (casinoType == "dolidana") {
+    filteredData = oddsData.filter((item) => item.subtype === bodyData.betFor);
+    if (bodyData.betFor == "anypair" || bodyData.betFor == "sumpair") {
+      filteredData.push({ sid: "lose", nat: "lose" });
+    }
+  }
+
+  // cmatch20 — har "Run N" apna alag market hai jiske do hi nateeje hain: jeet ya haar.
+  // "lose" wali entry position (exposure) me haarne wala case dikhane ke liye hai.
+  // roulette me bhi har selection alag gina jata hai: exposure = lagaya hua paisa
+  // teenunique me bhi: har chuna hua 3 card ka set alag bet hai (jeet / haar)
+  // teen8 me bhi: har player ki bet dealer ke khilaf alag hai
+  if (casinoType == "cmatch20" || casinoType == "teenunique" || casinoType == "teen8" || rouletteCasinos.includes(casinoType)) {
+    filteredData = oddsData.filter((item) => item.sid == bodyData.sid);
+    filteredData.push({ sid: "lose", nat: "lose" });
+  }
+
   if (!filteredData) {
        filteredData = [];
   }
@@ -369,7 +430,96 @@ const finalOddsDataDeconstruct = async (
   return filteredData;
 };
 
+// "sub" format wale naye casino — live data: data.sub[] (sid, nat, b, l, gstatus), round: data.mid.
+// Result me win = jeetne wale selection ki sid. Naya aisa casino aaye to yahan naam jodo.
+// joker1 (Unlimited Joker Oneday): sirf Player A / Player B (sid 14 / 140), back aur lay dono, rate round ke dauraan badalte hain
+// joker120 (Unlimited Joker 20-20) bhi: frontend ka rate aur round live data se milaya jata hai
+const subFormatCasinos = ["lucky15", "teen3", "dolidana", "teenunique", "joker20", "joker1", "joker120", ...rouletteCasinos, ...subtypeMarketCasinos];
+
+// Rule file wale casino (Services/DiamondCasino/casinoRules/<casinoType>.js) ka odds check.
+// Rule feed ko ek jaise dhaanche me badal deta hai; yahan round, rate, khula / band aur betFor ki jaanch hoti hai.
+const checkCasinoOddsByRule = async (rule, casinoApiData, bodyData, casinoData = {}) => {
+  const feedData = casinoApiData && casinoApiData.data ? casinoApiData.data.data : null;
+  const parsed = feedData ? rule.parseFeed(feedData) : null;
+  if (!parsed || !Array.isArray(parsed.selections) || parsed.selections.length == 0) {
+    return returnResponse("error", "odds data not found ! Something went wrong");
+  }
+
+  const selection = parsed.selections.find((item) => String(item.sid) == String(bodyData.sid));
+  if (!selection) {
+    return returnResponse("error", "Odds are expired because data is not coming please do bet again");
+  }
+
+  const isLay = bodyData.layBackType == "lay";
+  if (isLay && rule.backOnly) {
+    return returnResponse("error", "Odds are expired please do bet again");
+  }
+
+  const oddsDifference = casinoData.setting && casinoData.setting.oddsDifference ? Number(casinoData.setting.oddsDifference) : 0;
+  let rate = Number(isLay ? selection.lay : selection.back);
+  if (!isLay && oddsDifference) rate = rate - oddsDifference;
+  const roundId = String(selection.roundId ? selection.roundId : parsed.roundId);
+
+  if (
+    !selection.open ||
+    !(rate > 0) ||
+    !(Number(bodyData.rate) > 0) ||
+    String(bodyData.roundId) != roundId ||
+    Number(bodyData.rate) != rate
+  ) {
+    return returnResponse("error", "Odds are expired please do bet again");
+  }
+
+  if (String(bodyData.betFor) != String(rule.betForOf(selection))) {
+    return returnResponse("error", "Invalid betFor for this selection");
+  }
+
+  const ruleError = rule.validateBet ? rule.validateBet(bodyData, selection, parsed, feedData) : null;
+  if (ruleError) {
+    return returnResponse("error", ruleError);
+  }
+
+  // exposure: usi market ke saare selection; market me sab ek saath haar sakte hon to "koi nahi jeeta" bhi
+  const allOddsData = parsed.selections
+    .filter((item) => item.market == selection.market)
+    .map((item) => ({ sid: item.sid, nat: item.nat }));
+  if (rule.allCanLose && rule.allCanLose(selection.market)) {
+    allOddsData.push({ sid: "lose", nat: "lose" });
+  }
+
+  bodyData.roundId = roundId;
+  bodyData.mid = roundId;
+  bodyData.sid = selection.sid;
+  bodyData.rate = rate;
+
+  // Kuch games ka feed rate "x to 1" hota hai (Sic Bo: Small = 1, Triple = 150), decimal odds nahi.
+  // Frontend wahi feed wala rate bhejta hai (upar usi se milaya), lekin bet decimal odds (x + 1) pe save hoti hai
+  // taaki profit = amount × (odds − 1) sahi bane.
+  const savedRate = !isLay && selection.decimalOdds ? Number(selection.decimalOdds) : rate;
+
+  await client.sadd(`diamondUndeclaredRoundId`, roundId);
+  return returnResponse("success", "Odds Matched", {
+    sid: selection.sid,
+    roundId: roundId,
+    nat: selection.nat,
+    rate: savedRate,
+    // meter games (1 Card Meter): a back bet can lose this many times its stake
+    lossTimes: !isLay && Number(selection.lossTimes) > 0 ? Number(selection.lossTimes) : 0,
+    casinoType: bodyData.casinoType,
+    betKey: selection.sid,
+    amount: bodyData.amount,
+    oddsFinalData: selection,
+    betFor: bodyData.betFor ? bodyData.betFor : "",
+    allOddsData: allOddsData,
+  });
+};
+
 let checkCasinoOdds = async (casinoApiData, bodyData, casinoData = {}) => {
+  const casinoRule = casinoRules.get(bodyData.casinoType);
+  if (casinoRule) {
+    return checkCasinoOddsByRule(casinoRule, casinoApiData, bodyData, casinoData);
+  }
+
   const casinoType = bodyData.casinoType;
   casinoApiData = casinoApiData.data;
   const casinoSettingData = casinoData.setting ? casinoData.setting : {};
@@ -427,6 +577,7 @@ let checkCasinoOdds = async (casinoApiData, bodyData, casinoData = {}) => {
     || casinoApiData.data.gtype == "lucky5"
     || casinoApiData.data.gtype == "joker120"
     || casinoApiData.data.gtype == "btable2"
+    || subFormatCasinos.includes(casinoApiData.data.gtype)
   )
   )
   {
@@ -435,6 +586,31 @@ let checkCasinoOdds = async (casinoApiData, bodyData, casinoData = {}) => {
     roundId = casinoApiData.data.mid;
   }
 
+
+  // roulette (Beach Roulette, Roulette 13) — sub[] ke field chhote naam me aate hain:
+  // i (id), n (number / naam), b (rate), s (1 = bet khuli). Inhe baaki games jaise naam de do.
+  if (casinoApiData.data && rouletteCasinos.includes(casinoApiData.data.gtype)) {
+    oddsFinalData = (casinoApiData.data.sub || []).map((item) => ({
+      sid: item.i,
+      nat: item.n,
+      b: item.b,
+      l: item.l,
+      gstatus: item.s == 1 ? "OPEN" : "SUSPENDED",
+    }));
+    returnRequest = false;
+    roundId = casinoApiData.data.mid;
+  }
+
+  // teenunique (Unique Teenpatti) — ek hi selection aata hai, bina sid / nat ke
+  if (casinoApiData.data && casinoApiData.data.gtype == "teenunique") {
+    oddsFinalData = (casinoApiData.data.sub || []).map((item) => ({
+      ...item,
+      sid: item.sid ? item.sid : (item.sr ? item.sr : 1),
+      nat: item.nat ? item.nat : "Player",
+    }));
+    returnRequest = false;
+    roundId = casinoApiData.data.mid;
+  }
 
   if (casinoType == "Teen") {
     oddsFinalData = casinoApiData.data.t1;
@@ -479,6 +655,9 @@ let checkCasinoOdds = async (casinoApiData, bodyData, casinoData = {}) => {
     );
   }
 
+
+  // dolidana — fancy selection ka apna mid hota hai (har roll ka alag, jaise "...001")
+  const selectionMid = finalData.mid ? String(finalData.mid) : String(roundId);
 
   if (roundId) {
     finalData.mid = roundId;
@@ -532,20 +711,156 @@ let checkCasinoOdds = async (casinoApiData, bodyData, casinoData = {}) => {
     || casinoType == "lucky5"
     || casinoType == "joker120"
     || casinoType == "btable2"
+    || subFormatCasinos.includes(casinoType)
   ) {
     finalData.rate = bodyData.layBackType == "lay"
         ? Number(finalData.l)
       : Number(finalData.b);
-    
+
+    // frontend ka roundId aur rate live data se match hona chahiye,
+    // warna bet purane round / badle hue rate pe lag jayegi
+    // dolidana me frontend round ka mid ya us selection ka apna mid, dono bhej sakta hai
+    const allowedRoundIds = casinoType == "dolidana"
+      ? [String(roundId), selectionMid]
+      : [String(roundId)];
+
+    if (
+      subFormatCasinos.includes(casinoType) &&
+      (!allowedRoundIds.includes(String(bodyData.roundId)) ||
+        Number(bodyData.rate) != finalData.rate)
+    ) {
+      return returnResponse("error", "Odds are expired please do bet again");
+    }
+
     bodyData.roundId = roundId;2
     bodyData.mid = roundId;
     bodyData.sid = finalData.sid;
     bodyData.rate = finalData.rate;
-    if (casinoType != "lucky5") {
+    if (casinoType != "lucky5" && !subFormatCasinos.includes(casinoType)) {
        bodyData.betFor = finalData.subtype;
+    }
+
+    // dolidana — betFor market ka subtype hona chahiye (main / anypair / sumpair / sumtotal / oddeven / lucky7)
+    // taaki ek hi market ki bets ka exposure saath gine. Bet us selection ke apne mid pe lagti hai,
+    // kyunki fancy market ka result har roll ka alag aata hai.
+    if (casinoType == "dolidana") {
+      if (!finalData.subtype || bodyData.betFor != finalData.subtype) {
+        return returnResponse("error", "Invalid betFor for this selection");
+      }
+      roundId = selectionMid;
+      bodyData.roundId = selectionMid;
+      bodyData.mid = selectionMid;
+      finalData.mid = selectionMid;
+    }
+
+    // teenunique — betFor me 6 me se chune hue 3 card ki jagah (position) aati hai, jaise "1,3,5".
+    // Wo 3 card user ke, baaki 3 saamne wale ke. Sirf back bet.
+    if (casinoType == "teenunique") {
+      const cardPositions = String(bodyData.betFor || "").split(",").map((position) => position.trim());
+      const isValidSelection =
+        cardPositions.length == 3 &&
+        new Set(cardPositions).size == 3 &&
+        cardPositions.every((position) => ["1", "2", "3", "4", "5", "6"].includes(position));
+
+      if (!isValidSelection) {
+        return returnResponse("error", "Please select any 3 different cards");
+      }
+      if (bodyData.layBackType == "lay") {
+        return returnResponse("error", "Odds are expired please do bet again");
+      }
+      finalData.nat = `Cards ${cardPositions.join(",")}`;
+    }
+
+    // joker20 — betFor market ka naam (winner / oddEven / color / suit) ho aur selection usi market ka ho
+    if (casinoType == "joker20") {
+      const marketSids = joker20Markets[bodyData.betFor];
+      if (!marketSids || !marketSids.includes(Number(finalData.sid))) {
+        return returnResponse("error", "Invalid betFor for this selection");
+      }
+    }
+
+    // poison — betFor market ka subtype hona chahiye (sub[].subtype), taaki ek market ki bets saath gine
+    if (
+      subtypeMarketCasinos.includes(casinoType) &&
+      (!finalData.subtype || bodyData.betFor != finalData.subtype)
+    ) {
+      return returnResponse("error", "Invalid betFor for this selection");
+    }
+
+    // roulette — betFor us selection ka naam (n) hi hona chahiye, jaise "6" ya "0,1,2" ya "Red"
+    if (
+      rouletteCasinos.includes(casinoType) &&
+      (finalData.nat === undefined || String(bodyData.betFor) != String(finalData.nat))
+    ) {
+      return returnResponse("error", "Invalid betFor for this selection");
     }
   }
 
+
+  // 3cardj (3 Cards Judgement) — betFor me user ke chune hue 3 card aate hain (jaise "Q,J,10").
+  // sid 1 = Yes (kam se kam 1 card aaye), sid 2 = No (ek bhi na aaye). Rate t2 ke "rate" se.
+  if (casinoType == "3cardj") {
+    finalData.rate = Number(finalData.rate);
+
+    const validCards = ["A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K"];
+    const selectedCards = String(bodyData.betFor || "")
+      .split(",")
+      .map((card) => card.trim().toUpperCase());
+    const isValidSelection =
+      selectedCards.length == 3 &&
+      new Set(selectedCards).size == 3 &&
+      selectedCards.every((card) => validCards.includes(card));
+
+    if (!isValidSelection) {
+      return returnResponse("error", "Please select any 3 different cards");
+    }
+  }
+
+  // teen8 (Teenpatti Open) — 8 player dealer ke khilaf. sid 1-8 "Player n", sid 9-16 "Pair plus n".
+  // betFor us selection ka naam (nation) ho. "Total n" aur "Any ..." wali bets abhi band hain
+  // (unka rule pakka nahi hai), taaki galat settlement na ho.
+  if (casinoType == "teen8") {
+    finalData.rate = Number(finalData.rate);
+    if (!(Number(finalData.sid) >= 1 && Number(finalData.sid) <= 16)) {
+      return returnResponse("error", "This bet is not available");
+    }
+    if (!finalData.nation || bodyData.betFor != finalData.nation) {
+      return returnResponse("error", "Invalid betFor for this selection");
+    }
+  }
+
+  // cmatch20 — rate b1 (back) / l1 (lay) se; betFor us selection ka naam hi hona chahiye
+  // (warna alag alag "Run N" ki bets ek hi exposure group me mil jayengi)
+  if (casinoType == "cmatch20") {
+    finalData.rate = bodyData.layBackType == "lay"
+        ? Number(finalData.l1)
+      : Number(finalData.b1);
+
+    if (!finalData.nat || bodyData.betFor != finalData.nat) {
+      return returnResponse("error", "Odds are expired please do bet again");
+    }
+  }
+
+  // joker1, joker120 (Unlimited Joker) — betFor selection ka subtype ho. jokerCard (A,2..10,J,Q,K) optional hai
+  // aur sirf tab chalta hai jab table pe abhi koi card na khula ho.
+  if (casinoType == "joker1" || casinoType == "joker120") {
+    if (!finalData.subtype || bodyData.betFor != finalData.subtype) {
+      return returnResponse("error", "Invalid betFor for this selection");
+    }
+    const jokerCard = String(bodyData.jokerCard || "").trim().toUpperCase();
+    if (jokerCard) {
+      if (!["A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K"].includes(jokerCard)) {
+        return returnResponse("error", "Invalid joker card");
+      }
+      const isCardDealt = String(casinoApiData.data && casinoApiData.data.card ? casinoApiData.data.card : "")
+        .split(",")
+        .some((card) => card.trim() && card.trim() != "1");
+      if (isCardDealt) {
+        return returnResponse("error", "Joker can be selected only before the cards are dealt");
+      }
+    }
+    bodyData.jokerCard = jokerCard;
+  }
 
   if (casinoType == "lucky7eu") {
     bodyData.mid = bodyData.roundId;
@@ -664,6 +979,9 @@ const getCasinoPosition = async (betsData, oddsData) => {
       const betAmount = parseFloat(bets.amount);
       const betSelectionId = bets.sid;
       let betOdds = parseFloat(bets.odds - 1);
+      // meter games: a back bet loses up to its saved loss (several times the stake), not just the stake
+      const meterRule = casinoRules.get(bets.casinoType);
+      const backLossAmount = meterRule && meterRule.meterLoss && bets.loss !== undefined && Math.abs(parseFloat(bets.loss)) > 0 ? Math.abs(parseFloat(bets.loss)) : betAmount;
 
       if (bets.casinoType == "Teen") {
         betOdds = bets.odds / 100;
@@ -679,7 +997,7 @@ const getCasinoPosition = async (betsData, oddsData) => {
         posAmount += betAmount * betOdds;
       }
       if (type == "L" && betSelectionId != oddsSelectionId) {
-        posAmount += -1 * betAmount;
+        posAmount += -1 * backLossAmount;
       }
     });
 
@@ -2804,6 +3122,7 @@ module.exports = {
   updateDiamondCasino,
   checkCasinoData,
   checkCasinoOdds,
+  checkCasinoOddsByRule,
   getCasinoPosition,
   generateDiamondCasinoLedger,
   checkVirtualOdds,

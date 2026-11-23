@@ -44,12 +44,19 @@ const {
 const { emitToUser , emitToMultipleUsers} =  require("../../socket.js")
 
 const DiamondCasinoService = require("../../Services/DiamondCasino/DiamondCasino.service");
+const casinoRules = require("../../Services/DiamondCasino/casinoRules");
 const { msg } = require("../../Helpers/MessageHelper");
 axios.defaults.timeout = 1000;
 const Joi = require("joi");
 
 const showResultConvert = async (resultData, casinoType) => {
-  
+
+  // rule file wale casino (Services/DiamondCasino/casinoRules) apna result text khud dete hain
+  const casinoRule = casinoRules.findByResult(resultData);
+  if (casinoRule) {
+    return casinoRule.showResult(resultData);
+  }
+
   let returnResult = "";
   if (resultData.gtype == "teen20") {
     if (resultData.win == 1) {
@@ -240,9 +247,79 @@ const showResultConvert = async (resultData, casinoType) => {
   }
 
 
+  // lucky15 — win = jeetne wale selection ki sid (1: 0 Runs, 2: 1 Runs, 3: 2 Runs, 4: 4 Runs, 5: 6 Runs, 6: Wicket)
+  if (resultData.gtype == "lucky15" || resultData?.ename?.trim().toUpperCase() == "LUCKY 15") {
+    const lucky15Result = { 1: "0 Runs", 2: "1 Runs", 3: "2 Runs", 4: "4 Runs", 5: "6 Runs", 6: "Wicket" };
+    returnResult = resultData.rdesc || lucky15Result[resultData.win] || resultData.win;
+  }
+
+  // teen8 (Teenpatti Open) — dealer se jeetne wale player, jaise "1 3 7 8"; koi na jeete to "-"
+  if (resultData.gtype == "teen8") {
+    const teen8Winners = String(resultData.win || "").split(",").map((value) => value.trim()).filter((value) => value);
+    returnResult = teen8Winners.length ? teen8Winners.join(" ") : "-";
+  }
+
+  // In sab me rdesc ka pehla hissa jeetne wala hai:
+  // 20-20 Teenpatti B / C, Amar Akbar Anthony 2, Muflis, Instant Teenpatti 3.0, Jack / Queen Top Open
+  if (
+    ["teen20b", "teen20c", "aaa2", "teenmuf", "teen33", "teen41", "teen42"].includes(resultData.gtype) ||
+    ["20-20 TEENPATTI B", "20-20 TEENPATTI C", "AMAR AKBAR ANTHONY 2", "MUFLIS TEENPATTI", "INSTANT TEENPATTI 3.0", "JACK TOP OPEN TEENPATTI", "QUEEN TOP OPEN TEENPATTI"].includes(resultData?.ename?.trim().toUpperCase())
+  ) {
+    const mainWinner = String(resultData.rdesc || "").split("#")[0].trim();
+    returnResult = mainWinner ? mainWinner : resultData.win;
+  }
+
+  // teenunique (Unique Teenpatti) — table ke 6 card, jagah 1 se 6 ke kram me
+  if (resultData.gtype == "teenunique" || resultData?.ename?.trim().toUpperCase() == "UNIQUE TEENPATTI") {
+    returnResult = resultData.card ? resultData.card : resultData.win;
+  }
+
+  // poison, poison20 (Teenpatti Poison) — jeetne wala player; rdesc: "Player A#Even#Red#Heart"
+  if (["poison", "poison20", "joker20"].includes(resultData.gtype) || ["TEENPATTI POISON ONE DAY", "TEENPATTI POISON 20-20", "TEENPATTI JOKER 20-20"].includes(resultData?.ename?.trim().toUpperCase())) {
+    const poisonWinner = String(resultData.rdesc || "").split("#")[0].trim();
+    const poisonPlayers = { 1: "Player A", 2: "Player B" };
+    returnResult = poisonWinner || poisonPlayers[resultData.win] || resultData.win;
+  }
+
+  // roulette11 (VIP Roulette), roulette12 (Beach Roulette), roulette13 (Roulette) — nikla hua number (0 se 36)
+  if (["roulette11", "roulette12", "roulette13"].includes(resultData.gtype) || ["VIP ROULETTE", "BEACH ROULETTE", "ROULETTE"].includes(resultData?.ename?.trim().toUpperCase())) {
+    const rouletteNumber = getRouletteNumber(resultData.win);
+    returnResult = rouletteNumber === null ? resultData.win : String(rouletteNumber);
+  }
+
+  // dolidana (Doli Dana) — round ka result: jeetne wala player; roll ka result: dono dice aur total
+  if (resultData.gtype == "dolidana" || resultData?.ename?.trim().toUpperCase() == "DOLI DANA") {
+    const rdescParts = String(resultData.rdesc || "").split("#").map((value) => value.trim());
+    const dice = getDoliDanaDice(resultData.card || resultData.win);
+    if (rdescParts.length == 2 && rdescParts[0]) {
+      returnResult = rdescParts[0];
+    } else if (dice) {
+      returnResult = `${dice[0]},${dice[1]} (Total ${dice[0] + dice[1]})`;
+    } else {
+      returnResult = resultData.win;
+    }
+  }
+
+  // 3cardj (3 Cards Judgement) — nikle hue 3 card, jaise "3 K 10"
+  if (resultData.gtype == "3cardj") {
+    const resultCards = get3CardJudgementCards(resultData.cards || resultData.win);
+    returnResult = resultCards.length ? resultCards.join(" ") : resultData.win;
+  }
+
+  // cmatch20 (Cricket Match 20-20) — win = nikle hue card ke run (1 se 10)
+  if (resultData.gtype == "cmatch20") {
+    returnResult = resultData.win;
+  }
+
+  // teen3 (Instant Teenpatti) — win = jeetne wale selection ki sid (1: Player A, 2: Player B)
+  if (resultData.gtype == "teen3" || resultData?.ename?.trim().toUpperCase() == "INSTANT TEENPATTI") {
+    const teen3Result = { 0: "Tie", 1: "Player A", 2: "Player B" };
+    returnResult = resultData.rdesc || teen3Result[resultData.win] || resultData.win;
+  }
+
   const ename = resultData?.ename?.trim().toUpperCase();
   if (
-    ["GOAL 2", "GOAL", "MOGAMBO", "LUCKY 6", "UNLIMITED JOKER 20-20" , "BOLLYWOOD CASINO 2"].includes(ename)
+    ["GOAL 2", "GOAL", "MOGAMBO", "LUCKY 6", "UNLIMITED JOKER 20-20" , "UNLIMITED JOKER ONEDAY" , "BOLLYWOOD CASINO 2"].includes(ename)
   ) {
     returnResult = resultData.rdesc;
   }
@@ -822,10 +899,147 @@ const betsResultOfClient = async (req, res) => {
   }
 };
 
+// 3cardj — "3DD,KHH,10HH" (ya manual result "3,K,10") se card ke rank nikalta hai: ["3", "K", "10"]
+function get3CardJudgementCards(cards) {
+  return String(cards || "")
+    .split(",")
+    .map((card) => card.trim().toUpperCase())
+    .filter((card) => card)
+    .map((card) => {
+      const rank = card.match(/^(10|[2-9AJQK1])/);
+      if (!rank) return "";
+      return rank[1] == "1" ? "A" : rank[1];
+    })
+    .filter((card) => card);
+}
+
+// Teenpatti ke 3 card ka score: [haath ka darja, phir barabari todne wale number]. Bada score jeetta hai.
+// Darja (provider ke rules ke hisaab se): 6 Pure Sequence > 5 Trail (teeno ek) > 4 Sequence > 3 Color > 2 Pair > 1 High Card.
+// Sequence me A-K-Q sabse bada, phir A-2-3, phir K-Q-J ... 4-3-2. Card galat ho to null.
+function getTeenpattiHandScore(cards) {
+  const rankValue = { A: 14, K: 13, Q: 12, J: 11 };
+  const parsed = (cards || []).map((card) => {
+    const match = String(card || "").trim().toUpperCase().match(/^(10|[2-9AJQK])(SS|HH|DD|CC)$/);
+    if (!match) return null;
+    return { value: rankValue[match[1]] ? rankValue[match[1]] : Number(match[1]), suit: match[2] };
+  });
+  if (parsed.length != 3 || parsed.some((card) => !card)) return null;
+
+  const values = parsed.map((card) => card.value).sort((a, b) => b - a);
+  const isSameSuit = parsed.every((card) => card.suit == parsed[0].suit);
+  const isTrail = values[0] == values[1] && values[1] == values[2];
+  const isAceLowSequence = values[0] == 14 && values[1] == 3 && values[2] == 2;
+  const isSequence = !isTrail && ((values[0] - 1 == values[1] && values[1] - 1 == values[2]) || isAceLowSequence);
+
+  if (isTrail) return [5, values[0]];
+  if (isSequence) {
+    let sequenceRank = values[0];              // K-Q-J = 13 ... 4-3-2 = 4
+    if (values[0] == 14 && values[1] == 13) sequenceRank = 15;   // A-K-Q
+    if (isAceLowSequence) sequenceRank = 14;                     // A-2-3
+    return [isSameSuit ? 6 : 4, sequenceRank];
+  }
+  if (isSameSuit) return [3, ...values];
+  if (values[0] == values[1]) return [2, values[0], values[2]];
+  if (values[1] == values[2]) return [2, values[1], values[0]];
+  return [1, ...values];
+}
+
+// Joker ke saath sabse accha haath: haath me jo card joker ke rank ka hai wo koi bhi card ban sakta hai
+// (sequence / color poora kare, pair / trail banaye, ya sabse bada card bane). Joker na ho to seedha score.
+const TEENPATTI_DECK = [];
+for (const rank of ["A", "K", "Q", "J", "10", "9", "8", "7", "6", "5", "4", "3", "2"]) {
+  for (const suit of ["SS", "HH", "DD", "CC"]) TEENPATTI_DECK.push(rank + suit);
+}
+function getTeenpattiBestScoreWithJoker(cards, jokerRank) {
+  const plainScore = getTeenpattiHandScore(cards);
+  const joker = String(jokerRank || "").trim().toUpperCase();
+  if (!plainScore || !joker) return plainScore;
+
+  const fixedCards = cards.filter((card) => String(card).trim().toUpperCase().replace(/(SS|HH|DD|CC)$/, "") != joker);
+  const jokerCount = cards.length - fixedCards.length;
+  if (jokerCount == 0) return plainScore;
+
+  let bestScore = plainScore;
+  const tryCards = (currentCards, remaining) => {
+    if (remaining == 0) {
+      const score = getTeenpattiHandScore(currentCards);
+      if (score && compareTeenpattiHands(score, bestScore) > 0) bestScore = score;
+      return;
+    }
+    for (const deckCard of TEENPATTI_DECK) tryCards([...currentCards, deckCard], remaining - 1);
+  };
+  tryCards(fixedCards, jokerCount);
+  return bestScore;
+}
+
+// 1 = pehla haath bada, -1 = doosra bada, 0 = barabar
+function compareTeenpattiHands(firstScore, secondScore) {
+  for (let index = 0; index < Math.max(firstScore.length, secondScore.length); index++) {
+    const first = firstScore[index] ? firstScore[index] : 0;
+    const second = secondScore[index] ? secondScore[index] : 0;
+    if (first != second) return first > second ? 1 : -1;
+  }
+  return 0;
+}
+
+// roulette12 — result "04" / "13" se number (0 se 36). Galat ho to null.
+function getRouletteNumber(win) {
+  const value = String(win === undefined || win === null ? "" : win).trim();
+  if (!/^\d{1,2}$/.test(value)) return null;
+  const number = Number(value);
+  return number >= 0 && number <= 36 ? number : null;
+}
+
+// roulette12 — selection ke naam se wo number jin pe wo jeetta hai. Naam samajh na aaye to null.
+// "6" / "0,1" / "1,2,4,5" -> wahi number. 0 kisi bahar wali bet (dozen, column, red...) me nahi aata.
+const ROULETTE_RED = [1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36];
+function getRouletteWinningNumbers(name) {
+  const selection = String(name === undefined || name === null ? "" : name).trim().toUpperCase();
+  const all = Array.from({ length: 36 }, (_, index) => index + 1);
+
+  if (/^\d{1,2}(,\d{1,2})*$/.test(selection)) {
+    const numbers = selection.split(",").map(Number);
+    return numbers.every((number) => number >= 0 && number <= 36) ? numbers : null;
+  }
+
+  switch (selection) {
+    case "1ST 12": return all.filter((number) => number <= 12);
+    case "2ND 12": return all.filter((number) => number >= 13 && number <= 24);
+    case "3RD 12": return all.filter((number) => number >= 25);
+    case "1ST COLUMN": return all.filter((number) => number % 3 == 1);   // 1, 4, 7 ... 34
+    case "2ND COLUMN": return all.filter((number) => number % 3 == 2);   // 2, 5, 8 ... 35
+    case "3RD COLUMN": return all.filter((number) => number % 3 == 0);   // 3, 6, 9 ... 36
+    case "1 TO 18": return all.filter((number) => number <= 18);
+    case "19 TO 36": return all.filter((number) => number >= 19);
+    case "RED": return ROULETTE_RED;
+    case "BLACK": return all.filter((number) => !ROULETTE_RED.includes(number));
+    case "ODD": return all.filter((number) => number % 2 == 1);
+    case "EVEN": return all.filter((number) => number % 2 == 0);
+    default: return null;
+  }
+}
+
+// dolidana — "5,6" se dono dice: [5, 6]. Galat ho to null.
+function getDoliDanaDice(card) {
+  const dice = String(card || "").split(",").map((value) => Number(value.trim()));
+  if (dice.length != 2 || !dice.every((value) => Number.isInteger(value) && value >= 1 && value <= 6)) {
+    return null;
+  }
+  return dice;
+}
+
 async function selectionResult(betData) {
   let isVirtual = betData.isVirtual ? betData.isVirtual : false;
   let returnAmount = 0;
   if (!isVirtual) {
+    // rule file wale casino (Services/DiamondCasino/casinoRules) apni bet khud settle karte hain.
+    // null / galat jawab = result samajh nahi aaya, paisa wapas.
+    const casinoRule = casinoRules.get(betData.casinoType);
+    if (casinoRule) {
+      const ruleAmount = casinoRule.settle(betData);
+      return ruleAmount === null || ruleAmount === undefined || Number.isNaN(Number(ruleAmount)) ? 0 : ruleAmount;
+    }
+
     if (
       betData.eventId == 3030 ||
       betData.eventId == 3031 ||
@@ -866,7 +1080,374 @@ async function selectionResult(betData) {
       returnAmount = (-1 * betData.amount) / 2;
     }
 
+    // lucky15, teen3, teen33 — result (win) jeetne wale selection ki sid hoti hai
+    if (["lucky15", "teen3", "teen33"].includes(betData.casinoType)) {
+      if (betData.sid == betData.result && betData.betType == "L") {
+        returnAmount = betData.profit;
+      } else if (betData.sid != betData.result && betData.betType == "L") {
+        returnAmount = betData.loss;
+      } else if (betData.sid == betData.result && betData.betType == "K") {
+        returnAmount = betData.loss;
+      } else if (betData.sid != betData.result && betData.betType == "K") {
+        returnAmount = betData.profit;
+      } else {
+        returnAmount = 0;
+      }
 
+      // teen3 — tie (win na 1 ho na 2) pe paisa wapas: na profit, na loss
+      if ((betData.casinoType == "teen3" || betData.casinoType == "teen33") && betData.result != 1 && betData.result != 2) {
+        returnAmount = 0;
+      }
+    }
+
+
+
+    // teen8 (Teenpatti Open) — 27 card: player n ke card jagah n, n+9, n+18 pe; dealer ke 9, 18, 27 pe.
+    // sid 1-8 "Player n": result ke win ("1,3,7,8") me n ho to jeet. sid 9-16 "Pair plus n": newdesc ke doosre
+    // hisse me "n : Pair / Flush / Straight / Trio / Straight Flush" ho to 1 / 4 / 6 / 30 / 40 guna.
+    if (betData.casinoType == "teen8") {
+      const resultDetails = betData.resultDetails ? betData.resultDetails : {};
+      const tableCards = String(resultDetails.cards || "").split(",").map((card) => card.trim()).filter((card) => card && card != "1");
+      const sid = Number(betData.sid);
+      const stake = Math.abs(Number(betData.amount));
+
+      if (tableCards.length != 27 || betData.betType != "L") {
+        // result poora nahi hai — paisa wapas
+        returnAmount = 0;
+      } else if (sid >= 1 && sid <= 8) {
+        const winners = String(resultDetails.win || "").split(",").map((value) => value.trim());
+        returnAmount = winners.includes(String(sid)) ? betData.profit : betData.loss;
+      } else if (sid >= 9 && sid <= 16) {
+        const playerNo = sid - 8;
+        const pairPlusText = String(resultDetails.newdesc || "").split("#")[1];
+        const pairPlusPayout = { "PAIR": 1, "FLUSH": 4, "STRAIGHT": 6, "TRIO": 30, "STRAIGHT FLUSH": 40 };
+        let hand = "";
+        String(pairPlusText || "").split("|").forEach((value) => {
+          const match = value.trim().toUpperCase().match(/^(\d)\s*:\s*([A-Z ]+)$/);
+          if (match && Number(match[1]) == playerNo) hand = match[2].trim();
+        });
+        if (pairPlusText === undefined) {
+          returnAmount = 0;
+        } else if (!hand) {
+          returnAmount = betData.loss;
+        } else if (pairPlusPayout[hand]) {
+          returnAmount = stake * pairPlusPayout[hand];
+        } else {
+          returnAmount = 0;
+        }
+      } else {
+        returnAmount = 0;
+      }
+    }
+
+    // ───── rdesc ke hisson se settle hone wale casino ─────
+    // isWin: true / false. null = samajh nahi aaya, paisa wapas. winAmount / lossAmount di ho to wahi lagti hai
+    // (alag alag payout wali bets: Pair Plus, Top 9; aadha nuksaan wali: tie, 7).
+    if (["teen41", "teen42", "aaa2", "teenmuf", "teen20b", "teen20c"].includes(betData.casinoType)) {
+      const resultDetails = betData.resultDetails ? betData.resultDetails : {};
+      const parts = String(resultDetails.rdesc || "").split("#").map((value) => value.trim());
+      const sid = Number(betData.sid);
+      const name = String(betData.playerName || "").trim().toUpperCase();
+      const stake = Math.abs(Number(betData.amount));
+      const startsWithPlayer = (text) => {
+        const value = String(text || "").trim().toUpperCase();
+        if (value.startsWith("PLAYER A")) return "A";
+        if (value.startsWith("PLAYER B")) return "B";
+        return "";
+      };
+      let isWin = null;
+      let winAmount = null;   // jeetne pe is rakam ka profit (payout table wali bets)
+      let lossAmount = null;  // haarne pe ye rakam (aadha nuksaan)
+
+      if (resultDetails.rdesc) {
+        if (betData.casinoType == "teen41" || betData.casinoType == "teen42") {
+          // "Player B#B : Under 21(17)"  |  "Player A#B : (21)"
+          if (sid == 1 || sid == 2) {
+            const winner = startsWithPlayer(parts[0]);
+            if (winner) isWin = name == "PLAYER " + winner;
+          } else if ((sid == 3 || sid == 4) && parts[1]) {
+            const total = parts[1].toUpperCase();
+            if (total.includes("UNDER 21")) isWin = sid == 3;
+            else if (total.includes("OVER 21")) isWin = sid == 4;
+            else if (/\(\s*21\s*\)/.test(total)) isWin = false;   // theek 21: Under aur Over dono haarte hain
+          }
+        }
+
+        if (betData.casinoType == "aaa2") {
+          // "Amar#Odd#Red#Under 7#3"  |  card 7 pe "Akbar#Odd#Black#Tie#7"
+          const cardRank = String(resultDetails.card || "").trim().toUpperCase().replace(/(SS|HH|DD|CC)$/, "");
+          if (sid >= 1 && sid <= 3 && parts[0]) isWin = name == parts[0].toUpperCase();
+          if ((sid == 4 || sid == 5) && parts[1]) isWin = name == parts[1].toUpperCase();
+          if ((sid == 6 || sid == 7) && parts[2]) isWin = name == parts[2].toUpperCase();
+          if (sid >= 8 && sid <= 20 && cardRank) isWin = name == "CARD " + cardRank;
+          if ((sid == 21 || sid == 22) && parts[3]) {
+            if (parts[3].toUpperCase() == "TIE") {
+              // card 7: Under 7 aur Over 7 dono pe aadhi rakam jati hai
+              isWin = false;
+              lossAmount = -1 * stake / 2;
+            } else {
+              isWin = name == parts[3].toUpperCase();
+            }
+          }
+        }
+
+        if (betData.casinoType == "teenmuf") {
+          // "Player A#A : Card 7#Player A (A : 6  |  B : 9)"  |  Top 9 na bane to "-"
+          if (sid == 1 || sid == 2) {
+            const winner = startsWithPlayer(parts[0]);
+            if (winner) isWin = name == "PLAYER " + winner;
+          } else if ((sid == 3 || sid == 4) && parts[1] !== undefined && parts[1] !== "") {
+            // Top 9: sabse bada card 9 / 8 / 7 / 6 / 5 ho to 3 / 4 / 5 / 8 / 30 guna
+            const side = sid == 3 ? "A" : "B";
+            const topCard = parts[1].toUpperCase().match(new RegExp(side + "\\s*:\\s*CARD\\s*(\\d+)"));
+            const top9Payout = { 9: 3, 8: 4, 7: 5, 6: 8, 5: 30 };
+            if (topCard && top9Payout[Number(topCard[1])]) {
+              isWin = true;
+              winAmount = stake * top9Payout[Number(topCard[1])];
+            } else {
+              isWin = false;
+            }
+          } else if ((sid == 5 || sid == 6) && parts[2]) {
+            const winner = startsWithPlayer(parts[2]);
+            if (winner) isWin = name == "M BACCARAT " + winner;
+          }
+        }
+
+        if (betData.casinoType == "teen20b" || betData.casinoType == "teen20c") {
+          // "Player A#Player B(High Baccarat)~(A : 1 | B : 3)#Player A (A : 24 | B : 23)#A : Flush#A : Black | B : Red"
+          if (sid == 1 || sid == 2) {
+            const winner = startsWithPlayer(parts[0]);
+            if (winner) isWin = name == "PLAYER " + winner;
+          } else if (sid == 3 || sid == 4) {
+            // Pair Plus: Pair 1, Flush 4, Straight 6, Trio 30, Straight Flush 40 guna
+            if (parts.length >= 5) {
+              const side = sid == 3 ? "A" : "B";
+              const hand = String(parts[3] || "").toUpperCase().match(new RegExp("(^|\\|)\\s*" + side + "\\s*:\\s*([A-Z ]+?)\\s*(\\||$)"));
+              const pairPlusPayout = { "PAIR": 1, "FLUSH": 4, "STRAIGHT": 6, "TRIO": 30, "STRAIGHT FLUSH": 40 };
+              if (!hand) {
+                isWin = false;
+              } else if (pairPlusPayout[hand[2].trim()]) {
+                isWin = true;
+                winAmount = stake * pairPlusPayout[hand[2].trim()];
+              }
+            }
+          } else if (sid == 5 || sid == 6) {
+            const winner = startsWithPlayer(parts[1]);
+            if (winner) isWin = name == "3 BACCARAT " + winner;
+          } else if (sid >= 7 && sid <= 10) {
+            const colors = {};
+            String(parts[4] || "").split("|").forEach((value) => {
+              const match = value.trim().toUpperCase().match(/^([AB])\s*:\s*(BLACK|RED)$/);
+              if (match) colors[match[1]] = match[2];
+            });
+            const selection = name.match(/^(BLACK|RED) ([AB])$/);
+            if (selection && colors[selection[2]]) isWin = colors[selection[2]] == selection[1];
+          } else if (sid == 11 || sid == 12) {
+            const winner = startsWithPlayer(parts[2]);
+            if (winner) {
+              isWin = name == "TOTAL " + winner;
+            } else if (String(parts[2] || "").trim().toUpperCase().startsWith("TIE")) {
+              // dono ka total barabar: aadhi rakam wapas
+              isWin = false;
+              lossAmount = -1 * stake / 2;
+            }
+          }
+        }
+      }
+
+      if (isWin === null) {
+        // result samajh nahi aaya — paisa wapas
+        returnAmount = 0;
+      } else if (betData.betType == "L") {
+        returnAmount = isWin ? (winAmount !== null ? winAmount : betData.profit) : (lossAmount !== null ? lossAmount : betData.loss);
+      } else if (betData.betType == "K" && winAmount === null && lossAmount === null) {
+        returnAmount = isWin ? betData.loss : betData.profit;
+      } else {
+        returnAmount = 0;
+      }
+    }
+
+    // teenunique — table pe 6 card aate hain. betFor me user ki chuni hui 3 jagah hain ("1,3,5");
+    // wo 3 card user ke, baaki 3 saamne wale ke. Teenpatti ke rule se jiska haath bada wo jeeta.
+    if (betData.casinoType == "teenunique") {
+      const tableCards = String(betData.resultDetails && betData.resultDetails.card ? betData.resultDetails.card : "")
+        .split(",")
+        .map((card) => card.trim());
+      const cardPositions = String(betData.betFor || "").split(",").map((position) => Number(position.trim()));
+      const isValidSelection =
+        cardPositions.length == 3 &&
+        new Set(cardPositions).size == 3 &&
+        cardPositions.every((position) => Number.isInteger(position) && position >= 1 && position <= 6);
+
+      const playerScore = isValidSelection && tableCards.length == 6
+        ? getTeenpattiHandScore(cardPositions.map((position) => tableCards[position - 1]))
+        : null;
+      const opponentScore = isValidSelection && tableCards.length == 6
+        ? getTeenpattiHandScore(tableCards.filter((card, index) => !cardPositions.includes(index + 1)))
+        : null;
+
+      if (!playerScore || !opponentScore || betData.betType != "L") {
+        // card ya chuni hui jagah samajh nahi aayi — paisa wapas
+        returnAmount = 0;
+      } else {
+        const handResult = compareTeenpattiHands(playerScore, opponentScore);
+        if (handResult > 0) {
+          returnAmount = betData.profit;
+        } else if (handResult < 0) {
+          returnAmount = betData.loss;
+        } else {
+          // dono haath barabar — paisa wapas
+          returnAmount = 0;
+        }
+      }
+    }
+
+    // poison, poison20 — result ka rdesc: "jeetne wala player#Even/Odd#Red/Black#suit" (poison card ka).
+    // sid 1-2 player, 3-4 Poison Even / Odd, 5-6 Poison Red / Black, 7-10 Poison Spade / Heart / Diamond / Club.
+    // joker20 me bhi yahi: "Player B#Even#Black#Club" (joker card ka)
+    if (["poison", "poison20", "joker20"].includes(betData.casinoType)) {
+      const resultDetails = betData.resultDetails ? betData.resultDetails : {};
+      const rdescParts = String(resultDetails.rdesc || "").split("#").map((value) => value.trim().toUpperCase());
+      const sid = Number(betData.sid);
+      const selectionName = String(betData.playerName || "").trim().toUpperCase().replace(/^(POISON|JOKER)\s+/, "");
+      let isWin = null;
+
+      if (sid == 1 || sid == 2) {
+        let winner = rdescParts[0];
+        if (!resultDetails.rdesc) {
+          // manual result: 1 / 2 ya "Player A" / "Player B"
+          winner = String(betData.result || "").trim().toUpperCase();
+          if (winner == "1") winner = "PLAYER A";
+          if (winner == "2") winner = "PLAYER B";
+        }
+        if (winner == "PLAYER A" || winner == "PLAYER B") {
+          isWin = winner == selectionName;
+        }
+      } else if (rdescParts.length >= 4) {
+        if ((sid == 3 || sid == 4) && ["EVEN", "ODD"].includes(rdescParts[1])) isWin = rdescParts[1] == selectionName;
+        if ((sid == 5 || sid == 6) && ["RED", "BLACK"].includes(rdescParts[2])) isWin = rdescParts[2] == selectionName;
+        if (sid >= 7 && sid <= 10 && ["SPADE", "HEART", "DIAMOND", "CLUB"].includes(rdescParts[3])) isWin = rdescParts[3] == selectionName;
+      }
+
+      if (isWin === null) {
+        // result samajh nahi aaya (ya tie) — paisa wapas
+        returnAmount = 0;
+      } else if (betData.betType == "L") {
+        returnAmount = isWin ? betData.profit : betData.loss;
+      } else if (betData.betType == "K") {
+        returnAmount = isWin ? betData.loss : betData.profit;
+      } else {
+        returnAmount = 0;
+      }
+    }
+
+    // roulette11, roulette12, roulette13 — nikla hua number bet ke selection (playerName) ke number me ho
+    // to back bet jeetti hai aur lay bet haarti hai
+    if (["roulette11", "roulette12", "roulette13"].includes(betData.casinoType)) {
+      const rouletteNumber = getRouletteNumber(betData.result);
+      const winningNumbers = getRouletteWinningNumbers(betData.playerName);
+
+      if (rouletteNumber === null || !winningNumbers) {
+        // result ya selection samajh nahi aaya — paisa wapas
+        returnAmount = 0;
+      } else if (betData.betType == "L") {
+        returnAmount = winningNumbers.includes(rouletteNumber) ? betData.profit : betData.loss;
+      } else if (betData.betType == "K") {
+        returnAmount = winningNumbers.includes(rouletteNumber) ? betData.loss : betData.profit;
+      } else {
+        returnAmount = 0;
+      }
+    }
+
+    // dolidana — do dice ka game. Main (sid 1, 2) round ke result se: rdesc ka pehla hissa jeetne wala
+    // player hai. Baaki (sid 3-25) us roll ke dono dice se nikalte hain.
+    if (betData.casinoType == "dolidana") {
+      const resultDetails = betData.resultDetails ? betData.resultDetails : {};
+      const sid = Number(betData.sid);
+      let isWin = null;
+
+      if (sid == 1 || sid == 2) {
+        let winner = String(resultDetails.rdesc || "").split("#")[0].trim().toUpperCase();
+        if (!resultDetails.rdesc) {
+          // manual result: "Player A" / "Player B" ya 1 / 2
+          winner = String(betData.result || "").trim().toUpperCase();
+          if (winner == "1") winner = "PLAYER A";
+          if (winner == "2") winner = "PLAYER B";
+        }
+        if (winner == "PLAYER A" || winner == "PLAYER B") {
+          isWin = winner == String(betData.playerName || "").trim().toUpperCase();
+        }
+      } else {
+        const dice = getDoliDanaDice(resultDetails.card ? resultDetails.card : betData.result);
+        if (dice) {
+          const total = dice[0] + dice[1];
+          const isPair = dice[0] == dice[1];
+          if (sid == 3) isWin = isPair;                                   // Any Pair
+          else if (sid >= 4 && sid <= 9) isWin = isPair && dice[0] == sid - 3;   // 1-1 ... 6-6 Pair
+          else if (sid >= 10 && sid <= 20) isWin = total == sid - 8;      // Sum Total 2 ... 12
+          else if (sid == 21) isWin = total % 2 == 1;                     // Odd
+          else if (sid == 22) isWin = total % 2 == 0;                     // Even
+          else if (sid == 23) isWin = total == 7;                         // Lucky 7
+          else if (sid == 24) isWin = total > 7;                          // Greater than 7
+          else if (sid == 25) isWin = total < 7;                          // Less than 7
+        }
+      }
+
+      if (isWin === null) {
+        // result samajh nahi aaya — paisa wapas
+        returnAmount = 0;
+      } else if (betData.betType == "L") {
+        returnAmount = isWin ? betData.profit : betData.loss;
+      } else if (betData.betType == "K") {
+        returnAmount = isWin ? betData.loss : betData.profit;
+      } else {
+        returnAmount = 0;
+      }
+    }
+
+    // 3cardj — betFor me user ke chune hue 3 card hain. sid 1 (Yes): nikle hue 3 card me se
+    // kam se kam 1 chuna hua ho to jeet. sid 2 (No): ek bhi chuna hua na ho to jeet.
+    if (betData.casinoType == "3cardj") {
+      const resultCards = get3CardJudgementCards(
+        betData.resultDetails && betData.resultDetails.cards ? betData.resultDetails.cards : betData.result
+      );
+      const selectedCards = get3CardJudgementCards(betData.betFor);
+
+      if (resultCards.length != 3 || selectedCards.length != 3) {
+        // result ya chune hue card samajh nahi aaye — paisa wapas
+        returnAmount = 0;
+      } else {
+        const isCardMatched = selectedCards.some((card) => resultCards.includes(card));
+        if (betData.sid == 1) {
+          returnAmount = isCardMatched ? betData.profit : betData.loss;
+        } else if (betData.sid == 2) {
+          returnAmount = isCardMatched ? betData.loss : betData.profit;
+        } else {
+          returnAmount = 0;
+        }
+      }
+    }
+
+    // cmatch20 — Team B ko 12 run chahiye. "Run N" ki back bet tab jeetti hai jab
+    // N + card ke run (result) 12 ya usse zyada ho; lay bet uska ulta.
+    if (betData.casinoType == "cmatch20") {
+      const cardRun = Number(betData.result);
+      const runMatch = String(betData.playerName || "").match(/(\d+)/);
+      const betRun = runMatch ? Number(runMatch[1]) : Number(betData.sid) + 1;
+      if (!betData.result || !Number.isInteger(cardRun) || cardRun < 1 || cardRun > 10 || !betRun) {
+        // result samajh nahi aaya — paisa wapas
+        returnAmount = 0;
+      } else {
+        const teamBWin = betRun + cardRun >= 12;
+        if (betData.betType == "L") {
+          returnAmount = teamBWin ? betData.profit : betData.loss;
+        } else if (betData.betType == "K") {
+          returnAmount = teamBWin ? betData.loss : betData.profit;
+        } else {
+          returnAmount = 0;
+        }
+      }
+    }
 
     if (
       betData.casinoType == "goal2" ||
@@ -874,6 +1455,7 @@ async function selectionResult(betData) {
       betData.casinoType == "mogambo" ||
       betData.casinoType == "lucky5" ||
       betData.casinoType == "joker120" ||
+      betData.casinoType == "joker1" ||
       betData.casinoType == "btable2" 
     ) {
       returnAmount = betData.loss;
@@ -895,6 +1477,42 @@ async function selectionResult(betData) {
                 returnAmount = 0;
         }
       
+    }
+
+    // joker1, joker120 (Unlimited Joker) — user ne joker chuna ho to result uske hisaab se:
+    // 6 card baari baari bat-te hain (Player A: 1, 3, 5 ; Player B: 2, 4, 6). Joker ke rank ka card dono
+    // haath me koi bhi card ban sakta hai. Joker na chuna ho to upar wala (provider ka bataya) nateeja hi rehta hai.
+    if ((betData.casinoType == "joker1" || betData.casinoType == "joker120") && betData.jokerCard) {
+      const tableCards = String(betData.resultDetails && betData.resultDetails.card ? betData.resultDetails.card : "")
+        .split(",")
+        .map((card) => card.trim());
+      const playerAScore = tableCards.length == 6
+        ? getTeenpattiBestScoreWithJoker([tableCards[0], tableCards[2], tableCards[4]], betData.jokerCard)
+        : null;
+      const playerBScore = tableCards.length == 6
+        ? getTeenpattiBestScoreWithJoker([tableCards[1], tableCards[3], tableCards[5]], betData.jokerCard)
+        : null;
+      const selectionName = String(betData.playerName || "").trim().toUpperCase();
+
+      if (!playerAScore || !playerBScore || !["PLAYER A", "PLAYER B"].includes(selectionName)) {
+        // card samajh nahi aaye — paisa wapas
+        returnAmount = 0;
+      } else {
+        const handResult = compareTeenpattiHands(playerAScore, playerBScore);
+        if (handResult == 0) {
+          // joker ke baad dono haath barabar — paisa wapas
+          returnAmount = 0;
+        } else {
+          const isSelectionWinner = (handResult > 0 ? "PLAYER A" : "PLAYER B") == selectionName;
+          if (betData.betType == "L") {
+            returnAmount = isSelectionWinner ? betData.profit : betData.loss;
+          } else if (betData.betType == "K") {
+            returnAmount = isSelectionWinner ? betData.loss : betData.profit;
+          } else {
+            returnAmount = 0;
+          }
+        }
+      }
     }
 
     if (betData.casinoType == "lucky7eu") {
@@ -3240,7 +3858,8 @@ const doManaualResult = async (req, res) => {
       isDeclare: 0,
     }
 
-    if (casinoData.shortName == "worli") {
+    // cmatch20 me betFor har selection ka naam hai ("Run 2"...), result poore round ka ek hi hota hai
+    if (casinoData.shortName == "worli" || casinoData.shortName == "cmatch20" || casinoData.shortName == "3cardj" || casinoData.shortName == "roulette11" || casinoData.shortName == "roulette12" || casinoData.shortName == "roulette13" || casinoData.shortName == "teenunique") {
       delete updateWhere.betFor
     }
 
@@ -3337,6 +3956,37 @@ const sendCasinoResultjson = async (req, res) => {
           8: 8,
           9: 9,
           0: 0,
+        },
+      },
+      "lucky15": {
+        "runs": {
+          1: "0 Runs",
+          2: "1 Runs",
+          3: "2 Runs",
+          4: "4 Runs",
+          5: "6 Runs",
+          6: "Wicket",
+        },
+      },
+      "cmatch20": {
+        "odds": {
+          1: 1,
+          2: 2,
+          3: 3,
+          4: 4,
+          5: 5,
+          6: 6,
+          7: 7,
+          8: 8,
+          9: 9,
+          10: 10,
+        },
+      },
+      "teen3": {
+        "teen3": {
+          0: "Tie",
+          1: "Player A",
+          2: "Player B",
         },
       },
     }

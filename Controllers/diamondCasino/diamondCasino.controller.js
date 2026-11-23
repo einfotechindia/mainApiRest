@@ -19,6 +19,7 @@ const profitLossPosition = require("../../Models/BetsList/profitLossPosition.mod
 var requestIp = require("request-ip");
 const Joi = require("joi");
 const DiamondCasinoService = require("../../Services/DiamondCasino/DiamondCasino.service");
+const casinoRules = require("../../Services/DiamondCasino/casinoRules");
 const { siteSetting, UserTypes , fetchUrl } = require("../../Common/Constants");
 const diamondCasinoList = require("../../Models/Casino/DiamondCasinoList.model");
 const {
@@ -115,6 +116,10 @@ const winLoseAmtByCasinoType = async (casinoData, bodyData) => {
   if (bodyData.layBackType == "back") {
     data.winAmt = bodyData.amount * rate;
     data.lossAmt = Number(bodyData.amount);
+    // meter games (1 Card Meter): the bet can lose several times its stake
+    if (Number(casinoData.lossTimes) > 0) {
+      data.lossAmt = Number(bodyData.amount) * Number(casinoData.lossTimes);
+    }
   } else {
     data.winAmt = Number(bodyData.amount);
     data.lossAmt = bodyData.amount * rate;
@@ -135,6 +140,12 @@ const casinoBetPlace = async (req, res) => {
 
   if (isLayBack) {
     layBackType = bodyData.isLay ? "lay" : "back";
+  }
+
+  // 3cardj me lay hota hi nahi — "Yes" aur "No" dono back bets hain. teen8 (Teenpatti Open) me bhi sirf back.
+  if (bodyData.casinoType == "3cardj" || bodyData.casinoType == "teen8" || casinoRules.isBackOnly(bodyData.casinoType)) {
+    isLayBack = false;
+    layBackType = "back";
   }
 
   bodyData.isLayBack = isLayBack;
@@ -165,13 +176,13 @@ const casinoBetPlace = async (req, res) => {
   ])
 
 
-  if(!setRedisKeyForBet){
-    return SendResponse(res, "error", `Please wait for a moment before placing another bet`);
-  }
+  // if(!setRedisKeyForBet){
+  //   return SendResponse(res, "error", `Please wait for a moment before placing another bet`);
+  // }
 
-  if (!timerCheck) {
-    return SendResponse(res, "error", "odds expired due to instant bet");
-  }
+  // if (!timerCheck) {
+  //   return SendResponse(res, "error", "odds expired due to instant bet");
+  // }
 
   if (casinoData.status == "error") {
     return SendResponse(res, "error", casinoData.message);
