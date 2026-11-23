@@ -15,7 +15,8 @@ const keepType = (old, value) => (typeof old === "string" ? `${value}` : value);
 //   { key, name, rate, set(value) }   key = what the Odds Setting saves the custom rate under
 //   - older feeds: t2[] (also t3[] / t4[]) items with rate / b1                -> key = sid
 //   - newer feeds: sub[] items with b; roulette: sub[] items with i / n / b    -> key = sid (or i)
-//   - a selection with its own odds list (trap High / Low): odds[] with sid    -> key = "<sid>-<odds sid>"
+//   - a selection with its own odds list (trap High / Low, Note Number's card): odds[] with sid or ssid
+//                                                                              -> key = "<sid>-<odds sid>"
 //   - three hands in one row (teen9): tsection / lsection / dsectionid         -> key = that section id
 //   - markets holding sections (superover2 / 3): section[].odds[] otype back   -> key = section sid
 const feedSelections = (feed) => {
@@ -40,9 +41,11 @@ const feedSelections = (feed) => {
           found.push({ key: `${sid}`, name: `${name}`, rate: item[backField(item)], set: (value) => { for (const field of fields) if (positive(item[field])) item[field] = keepType(item[field], value); } });
         }
         for (const child of Array.isArray(item.odds) ? item.odds : []) {
-          if (!child || typeof child !== "object" || child.sid === undefined) continue;
+          // the entry's own id is sid on some feeds and ssid on others (Note Number's exact card)
+          const childId = child && typeof child === "object" ? (child.sid !== undefined ? child.sid : child.ssid) : undefined;
+          if (childId === undefined) continue;
           const field = backField(child);
-          if (field) add(`${sid}-${child.sid}`, `${name} - ${child.nat || child.sid}`, child, field);
+          if (field) add(`${sid}-${childId}`, `${name} - ${child.nat || childId}`, child, field);
         }
       }
       // teen9: one row = three hands

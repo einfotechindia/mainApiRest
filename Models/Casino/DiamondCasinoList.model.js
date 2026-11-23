@@ -86,7 +86,11 @@ let DiamondCasinoListSchema = new Schema({
     type: Number,
     default: () => Date.now(),
   },
+  // custom odds (panel > Odds Setting): { "<selection key>": "<rate>" }, see Helpers/CasinoCustomOdds.js
   selectionIdArray: {},
+  // names of the selections that have a custom rate, kept so the panel can still show a rate whose selection is not
+  // in the feed at the moment (games that change their selections per card)
+  selectionNames: {},
   betDelay: {
     type: Number,
     default: 0,
