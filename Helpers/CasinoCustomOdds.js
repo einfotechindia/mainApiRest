@@ -1,0 +1,78 @@
+// Custom odds of a diamond casino (operating panel > Edit casino > Odds Setting).
+// The casino document keeps selectionIdArray = { "<key>": "<rate>" }. The same replacement runs in the client
+// (diamondClient/src/context/customOdds.js - same code, keep the two in step), so the player sees the rate and sends it
+// with the bet; bet placing checks the bet against this changed feed, saves it at the custom rate and it settles by it.
+const BACK_FIELDS = ["rate", "b1", "b"];
+// Casinos where the rate is not ours to change: they pay by their own table / points / a fairness check, and refuse a
+// bet whose rate is not the expected one (sicbo pay table, andar bahar 3 / 4 always 2, 1 card meter by points,
+// unique roulette by the numbers left, worli fixed rate). Custom odds are ignored for them everywhere.
+const CUSTOM_ODDS_NOT_SUPPORTED = ["sicbo", "sicbo2", "ab3", "ab4", "cmeter1", "ourroullete", "worli", "worli2"];
+const customOddsSupported = (casinoType) => !CUSTOM_ODDS_NOT_SUPPORTED.includes(`${casinoType}`);
+const positive = (value) => Number(value) > 0 && Number.isFinite(Number(value));
+const keepType = (old, value) => (typeof old === "string" ? `${value}` : value);
+
+// Every selection of a provider feed that carries a back rate, whatever the feed's shape:
+//   { key, name, rate, set(value) }   key = what the Odds Setting saves the custom rate under
+//   - older feeds: t2[] (also t3[] / t4[]) items with rate / b1                -> key = sid
+//   - newer feeds: sub[] items with b; roulette: sub[] items with i / n / b    -> key = sid (or i)
+//   - a selection with its own odds list (trap High / Low): odds[] with sid    -> key = "<sid>-<odds sid>"
+//   - three hands in one row (teen9): tsection / lsection / dsectionid         -> key = that section id
+//   - markets holding sections (superover2 / 3): section[].odds[] otype back   -> key = section sid
+const feedSelections = (feed) => {
+  const found = [];
+  if (!feed || typeof feed !== "object") return found;
+  const add = (key, name, holder, field) => {
+    if (key === undefined || key === null || holder[field] === undefined || holder[field] === null || holder[field] === "") return;
+    found.push({ key: `${key}`, name: `${name}`, rate: holder[field], set: (value) => { if (positive(holder[field])) holder[field] = keepType(holder[field], value); } });
+  };
+  const backField = (item) => BACK_FIELDS.find((field) => item[field] !== undefined && item[field] !== null && item[field] !== "");
+  for (const listName of ["t2", "t3", "t4", "sub"]) {
+    const list = feed[listName];
+    if (!Array.isArray(list)) continue;
+    for (const item of list) {
+      if (!item || typeof item !== "object") continue;
+      const sid = item.sid !== undefined ? item.sid : item.i;
+      const name = item.nat || item.nation || item.n || item.mname || (sid !== undefined ? `Selection ${sid}` : "");
+      if (sid !== undefined && sid !== null) {
+        // every rate field of the selection follows the setting (some feeds send both rate and b1)
+        const fields = BACK_FIELDS.filter((field) => item[field] !== undefined && item[field] !== null && item[field] !== "");
+        if (fields.length > 0) {
+          found.push({ key: `${sid}`, name: `${name}`, rate: item[backField(item)], set: (value) => { for (const field of fields) if (positive(item[field])) item[field] = keepType(item[field], value); } });
+        }
+        for (const child of Array.isArray(item.odds) ? item.odds : []) {
+          if (!child || typeof child !== "object" || child.sid === undefined) continue;
+          const field = backField(child);
+          if (field) add(`${sid}-${child.sid}`, `${name} - ${child.nat || child.sid}`, child, field);
+        }
+      }
+      // teen9: one row = three hands
+      for (const [section, field, hand] of [["tsection", "trate", "Tiger"], ["lsection", "lrate", "Lion"], ["dsectionid", "drate", "Dragon"]]) {
+        if (item[section] !== undefined) add(item[section], `${hand} ${`${name}`.trim()}`, item, field);
+      }
+      // superover2 / superover3: a market with its sections
+      for (const section of Array.isArray(item.section) ? item.section : []) {
+        if (!section || typeof section !== "object" || section.sid === undefined) continue;
+        for (const price of Array.isArray(section.odds) ? section.odds : []) {
+          if (price && `${price.otype}`.toLowerCase() === "back" && price.odds !== undefined) add(section.sid, `${item.mname ? `${item.mname} - ` : ""}${section.nat || section.sid}`, price, "odds");
+        }
+      }
+    }
+  }
+  return found;
+};
+
+// feed = the provider's feed object; customOdds = { key: rate }; casinoType = the casino's short name.
+// The feed is changed in place and returned.
+// A rate above 0 replaces the provider's BACK rate; a selection the provider has closed (rate 0) stays closed;
+// lay rates are never changed.
+const applyCustomOdds = (feed, customOdds, casinoType) => {
+  if (!feed || typeof feed !== "object" || !customOdds || typeof customOdds !== "object") return feed;
+  if (!customOddsSupported(casinoType)) return feed;
+  if (!Object.keys(customOdds).some((key) => positive(customOdds[key]))) return feed;
+  for (const selection of feedSelections(feed)) {
+    if (positive(customOdds[selection.key])) selection.set(Number(customOdds[selection.key]));
+  }
+  return feed;
+};
+
+module.exports = { applyCustomOdds, feedSelections, customOddsSupported };

@@ -244,6 +244,11 @@ const casinoBetPlace = async (req, res) => {
 
     if (casinoAPIData.data && !isVirtual) {
       let casinoLiveData = casinoAPIData.data;
+      // custom odds saved for this casino (panel > Odds Setting) replace the provider's back rates before the check,
+      // so the bet is accepted and saved at the rate the player was shown
+      if (casinoLiveData.data && casinoLiveData.data.data) {
+        require("../../Helpers/CasinoCustomOdds").applyCustomOdds(casinoLiveData.data.data, casinoData.selectionIdArray, casinoData.shortName);
+      }
       checkOddsCasinoData = await DiamondCasinoService.checkCasinoOdds(
         casinoLiveData,
         bodyData,
