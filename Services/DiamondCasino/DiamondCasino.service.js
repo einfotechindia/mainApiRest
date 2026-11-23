@@ -457,7 +457,8 @@ const checkCasinoOddsByRule = async (rule, casinoApiData, bodyData, casinoData =
 
   const oddsDifference = casinoData.setting && casinoData.setting.oddsDifference ? Number(casinoData.setting.oddsDifference) : 0;
   let rate = Number(isLay ? selection.lay : selection.back);
-  if (!isLay && oddsDifference) rate = rate - oddsDifference;
+  // rounded to 2 places so 2.1 - 0.05 is 2.05, not 2.0500000000000003
+  if (!isLay && oddsDifference) rate = Math.round((rate - oddsDifference) * 100) / 100;
   const roundId = String(selection.roundId ? selection.roundId : parsed.roundId);
 
   if (
@@ -465,7 +466,7 @@ const checkCasinoOddsByRule = async (rule, casinoApiData, bodyData, casinoData =
     !(rate > 0) ||
     !(Number(bodyData.rate) > 0) ||
     String(bodyData.roundId) != roundId ||
-    Number(bodyData.rate) != rate
+    Math.round(Number(bodyData.rate) * 100) / 100 != Math.round(rate * 100) / 100
   ) {
     return returnResponse("error", "Odds are expired please do bet again");
   }

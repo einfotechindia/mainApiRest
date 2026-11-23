@@ -353,11 +353,12 @@ const casinoBetPlace = async (req, res) => {
     let deductAmount = loss;
     let checkAmount = Math.abs(loss);
 
+    // casinos with a rule file group their bets by the rule's own market (betFor)
     if (
-      eventId == 3031 ||
+      (eventId == 3031 ||
       eventId == 3030 ||
       eventId == 3035 ||
-      eventId == 3059
+      eventId == 3059) && !casinoRules.get(casinoType)
     ) {
       betFor = "odds";
     }
