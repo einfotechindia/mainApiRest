@@ -137,6 +137,20 @@ const buildResultDetails = (form, input, roundId, user) => {
 // manualCards makes selectionResult settle these bets with the rule file's own calculation from the cards.
 const buildCardDetails = (form, casinoType, input, roundId, user) => {
   const picked = cardForms.build(casinoType, input);
+  if (picked.builtForOlderCode) {
+    // older-code casino: the cards were turned into the provider's own fields; the older code settles them as usual
+    delete picked.builtForOlderCode;
+    return {
+      ...form.fixed,
+      ...picked,
+      mid: String(roundId),
+      mtime: moment().format("M/D/YYYY h:mm:ss A"),
+      manual: true,
+      manualBuilt: true,
+      manualBy: user.username || user.name || String(user.userId || ""),
+      manualAt: Date.now(),
+    };
+  }
   return {
     ...form.fixed,
     ...picked,
@@ -263,7 +277,8 @@ const settleDryRun = async (bets, casinoType, resultDetails) => {
       warnings.push(`${mismatches} bet(s) settle differently from what the cards alone say: the result text and the cards do not agree.`);
     }
     if (!showResult) warnings.push("The result has no display text.");
-    if (!rule) info.push("This casino is settled by the older code: there is no independent card check, read the preview carefully.");
+    if (resultDetails.manualBuilt === true) info.push("Cards only: the result text was built from the picked cards and the bets are settled by this casino's usual code.");
+    else if (!rule) info.push("This casino is settled by the older code: there is no independent card check, read the preview carefully.");
     else if (rows.every((row) => row.check == "")) info.push("The cards could not be checked independently for these bets, read the preview carefully.");
   }
   const totalStake = round2(rows.reduce((sum, row) => sum + Number(row.amount || 0), 0));

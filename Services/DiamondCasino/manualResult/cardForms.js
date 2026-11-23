@@ -14,6 +14,8 @@
 //   ranks  : ranks that exist in the game (default A … K)
 //   win    : winner picked beside the cards — required = always, otherwise only needed when the cards cannot tell
 //   number : the result is a number, not cards (roulette)
+const legacy = require("./legacyBuilders");
+
 const ALL_RANKS = ["A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K"];
 const A_TO_10 = ALL_RANKS.slice(0, 10);
 const slot = (label, optional = false) => ({ label, optional });
@@ -55,16 +57,22 @@ const FORMS = {
   ourroullete: { field: "card", number: { min: 0, max: 36, label: "Number" } },
 };
 
+// Casinos settled by the older code: the picked cards are turned into the provider's own result fields
+// (see legacyBuilders.js) and the older code settles the bets as usual. Each entry carries its build().
+Object.entries(legacy.FORMS).forEach(([type, form]) => { FORMS[type] = { ...form, legacy: true }; });
+
 // Written but NOT offered yet: the provider's feed for these was empty when the forms were checked (2026-11-24), so they
 // could not be compared with real results. Move a name out of this list once "node test/casino/cardForm.test.js <type>" passes.
 const NOT_VERIFIED = ["dt202", "dtl20"];
+// set by test/casino/cardFormLegacy.test.js results: builders that did not reproduce the provider's real results
+const LEGACY_NOT_VERIFIED = [];
 
 const SUIT_CODES = {
   usual: { spade: "SS", heart: "HH", diamond: "DD", club: "CC" },
   old: { spade: "HH", heart: "DD", diamond: "SS", club: "CC" },
 };
 
-const get = (casinoType) => (NOT_VERIFIED.includes(casinoType) ? null : FORMS[casinoType] || null);
+const get = (casinoType, includeHeld = false) => (!includeHeld && (NOT_VERIFIED.includes(casinoType) || LEGACY_NOT_VERIFIED.includes(casinoType)) ? null : FORMS[casinoType] || null);
 
 // what the panel needs to draw the picker
 const describe = (casinoType) => {
@@ -81,10 +89,15 @@ const describe = (casinoType) => {
 };
 
 // operator input { slots: ["KDD", "", …], win, number } -> the result fields; throws a readable error on bad input
-const build = (casinoType, input) => {
-  const form = get(casinoType);
+const build = (casinoType, input, includeHeld = false) => {
+  const form = get(casinoType, includeHeld);
   if (!form) throw new Error("This casino has no cards-only form");
   const data = input || {};
+  if (form.number && form.legacy) {
+    const number = Number(String(data.number === undefined || data.number === null ? "" : data.number).trim());
+    if (!Number.isInteger(number) || number < form.number.min || number > form.number.max) throw new Error(`${form.number.label} must be ${form.number.min} to ${form.number.max}`);
+    return { ...form.build({ number }), builtForOlderCode: true };
+  }
   if (form.number) {
     const number = Number(String(data.number === undefined || data.number === null ? "" : data.number).trim());
     if (!Number.isInteger(number) || number < form.number.min || number > form.number.max) throw new Error(`${form.number.label} must be ${form.number.min} to ${form.number.max}`);
@@ -103,6 +116,25 @@ const build = (casinoType, input) => {
     if (!match || !ranks.includes(match[1]) || !codes.includes(match[2])) throw new Error(`${position.label}: "${value}" is not a card of this game`);
     return value;
   });
+  if (form.legacy) {
+    // an empty position may only be followed by empty positions (cards are dealt in order)
+    const firstEmpty = cards.indexOf("1");
+    if (firstEmpty != -1 && cards.slice(firstEmpty).some((card) => card != "1")) throw new Error("A card is picked after an empty position");
+    let win = "";
+    if (form.win) {
+      win = String(data.win === undefined || data.win === null ? "" : data.win).trim();
+      if (win === "" && form.win.required) throw new Error("Winner is required");
+      if (win !== "" && !form.win.options.some(([value]) => value === win)) throw new Error("Winner is not one of the choices");
+    }
+    const nameOfCode = Object.entries(SUIT_CODES[form.suits]).reduce((all, [name, code]) => ({ ...all, [code]: name }), {});
+    const parsed = cards.map((code) => {
+      if (code == "1") return null;
+      const match = code.match(/^(A|[2-9]|10|J|Q|K)(SS|HH|DD|CC)$/);
+      const low = ALL_RANKS.indexOf(match[1]) + 1;
+      return { code, rank: match[1], low, high: low == 1 ? 14 : low, suit: nameOfCode[match[2]] };
+    });
+    return { [form.field]: cards.join(","), ...form.build({ cards: parsed, codes: cards, win }), builtForOlderCode: true };
+  }
   const result = { [form.field]: cards.join(",") };
   if (form.win) {
     const win = String(data.win === undefined || data.win === null ? "" : data.win).trim();
@@ -127,4 +159,12 @@ const display = (casinoType, cardText) => {
     .join(", ");
 };
 
-module.exports = { display, get, describe, build, types: () => Object.keys(FORMS).filter((type) => !NOT_VERIFIED.includes(type)), notVerified: () => NOT_VERIFIED.slice() };
+const offered = (type) => !NOT_VERIFIED.includes(type) && !LEGACY_NOT_VERIFIED.includes(type);
+module.exports = {
+  display, get, describe, build,
+  Undecided: legacy.Undecided,
+  // rule-file casinos (settled by rule.expect) and older-code casinos (provider fields built from the cards)
+  types: () => Object.keys(FORMS).filter((type) => !FORMS[type].legacy && offered(type)),
+  legacyTypes: (includeHeld = false) => Object.keys(FORMS).filter((type) => FORMS[type].legacy && (includeHeld || offered(type))),
+  notVerified: () => [...NOT_VERIFIED, ...LEGACY_NOT_VERIFIED],
+};

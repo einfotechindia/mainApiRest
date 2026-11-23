@@ -31,7 +31,7 @@ const UserModel = require("../../Models/User/User.model");
   };
   try {
     // 1. real cards -> the real amount
-    for (const type of cardForms.types()) {
+    for (const type of [...cardForms.types(), ...cardForms.legacyTypes()]) {
       const form = cardForms.get(type);
       const source = await Bet.findOne({ "userInfo.username": "C1000", casinoType: type, isDeclare: 1, "resultDetails.manual": { $ne: true }, [`resultDetails.${form.field}`]: { $exists: true } }).sort({ _id: -1 }).lean();
       if (!source) { console.log("  -   ", type, "no settled C1000 bet to copy"); continue; }
@@ -40,7 +40,7 @@ const UserModel = require("../../Models/User/User.model");
       const cards = form.number ? { number: parseInt(real[form.field], 10) } : { slots: String(real[form.field]).split(",").map((card) => card.trim()), win: form.win ? String(real.win) : undefined };
       const preview = await service.preview({ roundId, cards }, user);
       const row = preview.data ? preview.data.rows[0] : null;
-      check(`${type}: ${source.playerName} by cards`, preview.status == "success" && row && row.check == "cards" && Number(row.profitLoss) == Number(source.profitLoss), preview.status == "success" ? `${row.profitLoss} (provider settled ${source.profitLoss}) | shown "${preview.data.showResult}"` : preview.message);
+      check(`${type}: ${source.playerName} by cards`, preview.status == "success" && row && (form.legacy || row.check == "cards") && Number(row.profitLoss) == Number(source.profitLoss), preview.status == "success" ? `${row.profitLoss} (provider settled ${source.profitLoss}) | shown "${preview.data.showResult}"` : preview.message);
     }
 
     // 2. undecided: 1 Card One-Day with two kings (the provider decides by suit)
