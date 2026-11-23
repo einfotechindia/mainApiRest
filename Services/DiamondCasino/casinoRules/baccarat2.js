@@ -10,8 +10,8 @@
 //   Rules  : Tie -> Player (and Banker) stake is returned, Tie pays. Pair = the hand's first two cards have the same rank.
 //            Score = the WINNING hand's total. On a tie the provider's score is 0, so every Score bet loses
 //            (real rounds: an 8-8 tie and a 7-7 tie both gave "Tie Game#-#0").
-//   BANKER is NOT offered: the feed quotes 1 to 1 like Player, but the provider's rule for it (flat / 5% commission /
-//   half payout when Banker wins with 6) cannot be read from the feed or the results. See bankerRule below.
+//   BANKER (provider rules page): "In case of Banker winning, if banker's point sum is equals to 6, then payout will be 50%"
+//   -> bankerRule "half6": 1 to 1, but half the profit when Banker wins with a total of 6.
 const { parseCard, settleAmount } = require("./_helpers");
 
 const NAT_OF_SID = { 1: "Player", 2: "Banker", 3: "Tie", 4: "Player Pair", 5: "Banker Pair", 6: "Score 1-4", 7: "Score 5-6", 8: "Score 7", 9: "Score 8", 10: "Score 9" };
@@ -84,9 +84,9 @@ const rule = {
   resultNames: [], // the result carries gtype "baccarat", so the result text comes from baccarat.js (same wording)
   backOnly: true,
 
-  // Banker payout rule. null = Banker is not offered (bets on it are refused).
-  // Set ONLY after the provider's rule is confirmed: "flat" (always 1 to 1) or "half6" (half profit when Banker wins with a total of 6).
-  bankerRule: null,
+  // Banker payout rule: "half6" = half profit when Banker wins with a total of 6 (provider rules page).
+  // null = Banker is not offered (bets on it are refused); "flat" = always 1 to 1.
+  bankerRule: "half6",
 
   parseFeed(feedData) {
     if (!feedData || !Array.isArray(feedData.t1) || !feedData.t1[0] || !Array.isArray(feedData.t2)) return null;
@@ -170,7 +170,10 @@ const rule = {
     { name: "Banker wins with 6: Score 7 loses", bet: { sid: 8, playerName: "Score 7", betType: "L", amount: 100, profit: 450, loss: -100, resultDetails: { win: "2", cards: "9DD,6SS,ADD,JSS,5HH,1", desc: "Banker", newdesc: "Banker#-#6" } }, want: -100 },
     { name: "Banker wins with 9: Score 9 pays 2.5 to 1", bet: { sid: 10, playerName: "Score 9", betType: "L", amount: 100, profit: 250, loss: -100, resultDetails: { win: "2", cards: "10CC,JCC,4SS,10DD,2DD,9HH", desc: "Banker", newdesc: "Banker#-#9" } }, want: 250 },
     { name: "Banker wins: Player loses", bet: { sid: 1, playerName: "Player", betType: "L", amount: 100, profit: 100, loss: -100, resultDetails: { win: "2", cards: "10CC,JCC,4SS,10DD,2DD,9HH", desc: "Banker", newdesc: "Banker#-#9" } }, want: -100 },
-    { name: "Banker bet (not offered) found at settlement: stake back", bet: { sid: 2, playerName: "Banker", betType: "L", amount: 100, profit: 100, loss: -100, resultDetails: { win: "2", cards: "10CC,JCC,4SS,10DD,2DD,9HH", desc: "Banker", newdesc: "Banker#-#9" } }, want: 0 },
+    { name: "Banker wins with 9: Banker pays 1 to 1", bet: { sid: 2, playerName: "Banker", betType: "L", amount: 100, profit: 100, loss: -100, resultDetails: { win: "2", cards: "10CC,JCC,4SS,10DD,2DD,9HH", desc: "Banker", newdesc: "Banker#-#9" } }, want: 100 },
+    { name: "Banker wins with 6: Banker pays half", bet: { sid: 2, playerName: "Banker", betType: "L", amount: 100, profit: 100, loss: -100, resultDetails: { win: "2", cards: "9DD,6SS,ADD,JSS,5HH,1", desc: "Banker", newdesc: "Banker#-#6" } }, want: 50 },
+    { name: "Player wins: Banker loses", bet: { sid: 2, playerName: "Banker", betType: "L", amount: 100, profit: 100, loss: -100, resultDetails: { win: "1", cards: "JHH,5CC,10HH,8DD,4CC,JDD", desc: "Player", newdesc: "Player#-#4" } }, want: -100 },
+    { name: "tie: Banker stake returned", bet: { sid: 2, playerName: "Banker", betType: "L", amount: 100, profit: 100, loss: -100, resultDetails: { win: "3", cards: "KDD,2CC,8DD,6SS,1,1", desc: "Tie Game", newdesc: "Tie Game#-#0" } }, want: 0 },
     { name: "player pair: Player Pair pays 11 to 1", bet: { sid: 4, playerName: "Player Pair", betType: "L", amount: 100, profit: 1100, loss: -100, resultDetails: { win: "1", cards: "8DD,5CC,8CC,7HH,1,JCC", desc: "Player", newdesc: "Player#Player Pair#6" } }, want: 1100 },
     { name: "player pair: Banker Pair loses", bet: { sid: 5, playerName: "Banker Pair", betType: "L", amount: 100, profit: 1100, loss: -100, resultDetails: { win: "1", cards: "8DD,5CC,8CC,7HH,1,JCC", desc: "Player", newdesc: "Player#Player Pair#6" } }, want: -100 },
     { name: "winner with score 0 (impossible): stake back", bet: { sid: 6, playerName: "Score 1-4", betType: "L", amount: 100, profit: 750, loss: -100, resultDetails: { win: "1", cards: "JHH,5CC,10HH,8DD,4CC,JDD", desc: "Player", newdesc: "Player#-#0" } }, want: 0 },
@@ -181,8 +184,8 @@ const rule = {
   notes: [
     "feed: t1[0].mid = roundId, t2[] = selections (open when gstatus == \"1\")",
     "RATE: t2[].b1 is a \"to 1\" payout (Player 1, Tie 8, Score 1-4 7.5 …). Send rate = b1 as it is (Player \"1\", Tie \"8\", Player / Banker Pair \"11\", Score 1-4 \"7.5\", Score 5-6 \"4\", Score 7 \"4.5\", Score 8 \"3\", Score 9 \"2.5\"); sending b1 + 1 is rejected. The bet is saved at b1 + 1 (decimal), so a win pays amount x b1 — show the possible win as amount x rate, not amount x (rate - 1)",
-    "betFor: Player / Tie (sid 1, 3) -> winner | Score 1-4 … Score 9 (sid 6-10) -> score | Player Pair, Banker Pair (sid 4, 5) -> the selection's own nat",
-    "Banker (sid 2) is NOT available for betting — hide or disable it (the provider's Banker payout rule is not confirmed)",
+    "betFor: Player / Banker / Tie (sid 1, 2, 3) -> winner | Score 1-4 … Score 9 (sid 6-10) -> score | Player Pair, Banker Pair (sid 4, 5) -> the selection's own nat",
+    "Banker (sid 2): rate = b1 (1). It pays 1 to 1, but only half the profit when Banker wins with a total of 6",
     "back only (no lay)",
     "Tie: Player stake is returned and every Score bet loses (Score = the winning hand's total)",
     "cards: C1, C3, C5 = Player; C2, C4, C6 = Banker",

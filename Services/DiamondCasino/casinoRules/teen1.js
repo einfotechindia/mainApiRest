@@ -7,15 +7,19 @@
 //            rdesc = winner # 7 up / down of the Player's card | of the Dealer's card ("Up", "Down", or "Tie" when the card is a 7; A is Down)
 //   Same rank: the provider decides by suit; the winner is always taken from the result text.
 //
-//   NOT AVAILABLE: the four 7 Up / 7 Down selections. When the card is a 7 the result only says "Tie" and it could not be
-//   established whether those bets lose, lose half or get the stake back, so they are left out of the feed we accept
-//   (parseFeed) and validateBet refuses them. settle() below pays them only on a clear "Up" / "Down" and returns the stake on a 7.
+//   7 Up / 7 Down (provider rules page): 7 Down = A, 2-6; 7 Up = 8-K; when the card is a 7 ("Tie" in the result) both
+//   7 Up and 7 Down lose HALF of the bet amount. They stay valid when Player and Dealer tie.
 const { parseCards, settleAmount, rdescParts } = require("./_helpers");
 
 const NAME_OF_SID = { 1: "Player", 2: "Dealer" };
 const WIN_OF_NAME = { Player: "1", Dealer: "2" };
 // 7 up / down selections: whose card and which side
 const UP_DOWN = { 3: { who: "P", pick: "UP" }, 4: { who: "P", pick: "DOWN" }, 5: { who: "D", pick: "UP" }, 6: { who: "D", pick: "DOWN" } };
+const UP_DOWN_NAME = { 3: "7 Up Player", 4: "7 Down Player", 5: "7 Up Dealer", 6: "7 Down Dealer" };
+const UP_DOWN_MARKET = "updown";
+const isUpDownItem = (item) => UP_DOWN_NAME[item.sid] && String(item.nat).trim() == UP_DOWN_NAME[item.sid];
+// a 7: half of the stake is lost
+const halfLoss = (bet) => (bet.betType == "L" ? Number(bet.loss) / 2 : 0);
 
 // "P : Up  |  D : Down" -> { P: "UP", D: "DOWN" } ("TIE" for a 7); unreadable side left out
 function upDownFromText(text) {
@@ -37,15 +41,17 @@ module.exports = {
     if (!feedData || !Array.isArray(feedData.sub)) return null;
     return {
       roundId: String(feedData.mid),
-      // only Player / Dealer: the 7 Up / 7 Down selections are not available (see the top of this file)
-      selections: feedData.sub.filter((item) => NAME_OF_SID[item.sid] && item.nat == NAME_OF_SID[item.sid]).map((item) => ({
-        sid: item.sid,
-        nat: item.nat,
-        back: Number(item.b) || 0,
-        lay: Number(item.l) || 0,
-        open: item.gstatus == "OPEN",
-        market: "teen1",
-      })),
+      selections: feedData.sub.filter((item) => (NAME_OF_SID[item.sid] && item.nat == NAME_OF_SID[item.sid]) || isUpDownItem(item)).map((item) => {
+        const upDown = isUpDownItem(item);
+        return {
+          sid: item.sid,
+          nat: String(item.nat).trim(),
+          back: Number(item.b) || 0,
+          lay: upDown ? 0 : Number(item.l) || 0, // 7 Up / 7 Down is back only
+          open: item.gstatus == "OPEN",
+          market: upDown ? UP_DOWN_MARKET : "teen1",
+        };
+      }),
     };
   },
 
@@ -58,7 +64,9 @@ module.exports = {
   },
 
   validateBet(bodyData, selection) {
-    if (!NAME_OF_SID[Number(selection.sid)]) return "This bet is not available";
+    const sid = Number(selection.sid);
+    if (!NAME_OF_SID[sid] && !UP_DOWN[sid]) return "This bet is not available";
+    if (UP_DOWN[sid] && bodyData.layBackType == "lay") return "This bet is not available";
     return null;
   },
 
@@ -77,7 +85,9 @@ module.exports = {
 
     if (UP_DOWN[sid]) {
       const side = upDownFromText(parts[1])[UP_DOWN[sid].who];
-      if (side != "UP" && side != "DOWN") return null; // a 7 ("Tie") or unreadable: stake back
+      if (bet.betType != "L") return null;
+      if (side == "TIE") return halfLoss(bet); // the card is a 7: half of the stake is lost
+      if (side != "UP" && side != "DOWN") return null; // unreadable: stake back
       return settleAmount(bet, side == UP_DOWN[sid].pick);
     }
     return null;
@@ -98,7 +108,8 @@ module.exports = {
     }
     if (UP_DOWN[sid]) {
       const value = cards[UP_DOWN[sid].who == "P" ? 0 : 1].low; // A = 1 (Down)
-      if (value == 7) return 0;
+      if (bet.betType != "L") return 0;
+      if (value == 7) return halfLoss(bet);
       return settleAmount(bet, UP_DOWN[sid].pick == (value > 7 ? "UP" : "DOWN"));
     }
     return undefined;
@@ -106,7 +117,7 @@ module.exports = {
 
   openFeedForTest(feedData) {
     const copy = JSON.parse(JSON.stringify(feedData));
-    copy.sub.forEach((item) => { item.gstatus = "OPEN"; if (!(item.b > 0)) item.b = 1.98; if (NAME_OF_SID[item.sid] && !(item.l > 0)) item.l = 2.02; });
+    copy.sub.forEach((item) => { item.gstatus = "OPEN"; if (!(item.b > 0)) item.b = NAME_OF_SID[item.sid] ? 1.98 : 2; if (NAME_OF_SID[item.sid] && !(item.l > 0)) item.l = 2.02; });
     return copy;
   },
 
@@ -117,8 +128,8 @@ module.exports = {
     { name: "A beats 9 (A is the highest)", bet: { sid: 2, playerName: "Dealer", betType: "L", amount: 100, profit: 98, loss: -100, resultDetails: { rdesc: "Dealer#P : Up  |  D : Down", card: "9CC,AHH", winnat: "Dealer", win: "2" } }, want: 98 },
     { name: "no winner in the result: stake back", bet: { sid: 1, playerName: "Player", betType: "L", amount: 100, profit: 98, loss: -100, resultDetails: { rdesc: "Tie#P : Up  |  D : Up", card: "9CC,9CC", win: "0" } }, want: 0 },
     { name: "text and win field disagree: stake back", bet: { sid: 1, playerName: "Player", betType: "L", amount: 100, profit: 98, loss: -100, resultDetails: { rdesc: "Player#P : Up  |  D : Down", card: "KDD,3HH", win: "2" } }, want: 0 },
-    { name: "(not offered) 7 Up Player on a 7: stake back", bet: { sid: 3, playerName: "7 Up Player", betType: "L", amount: 100, profit: 100, loss: -100, resultDetails: { rdesc: "Dealer#P : Tie  |  D : Down", card: "7HH,ACC", winnat: "Dealer", win: "2" } }, want: 0 },
-    { name: "(not offered) 7 Down Dealer, dealer card A: wins", bet: { sid: 6, playerName: "7 Down Dealer", betType: "L", amount: 100, profit: 100, loss: -100, resultDetails: { rdesc: "Dealer#P : Tie  |  D : Down", card: "7HH,ACC", winnat: "Dealer", win: "2" } }, want: 100 },
+    { name: "7 Up Player on a 7: half the stake is lost", bet: { sid: 3, playerName: "7 Up Player", betType: "L", amount: 100, profit: 100, loss: -100, resultDetails: { rdesc: "Dealer#P : Tie  |  D : Down", card: "7HH,ACC", winnat: "Dealer", win: "2" } }, want: -50 },
+    { name: "7 Down Dealer, dealer card A: wins", bet: { sid: 6, playerName: "7 Down Dealer", betType: "L", amount: 100, profit: 100, loss: -100, resultDetails: { rdesc: "Dealer#P : Tie  |  D : Down", card: "7HH,ACC", winnat: "Dealer", win: "2" } }, want: 100 },
   ],
 
   payload: { roundId: "145261123210303", sid: "1", rate: "1.98", amount: 100, casinoType: "teen1", eventId: "3085", betFor: "teen1", isLay: false },
@@ -126,6 +137,7 @@ module.exports = {
     "betFor = \"teen1\" (sub[].subtype) for Player (sid 1) and Dealer (sid 2)",
     "before the first card both are back only; after the Player's card only the favourite is OPEN and it has back and lay (isLay true sends the l rate)",
     "card = \"player card,dealer card\"; higher card wins, A is the highest; the same rank is decided by the provider (suit)",
-    "7 Up Player / 7 Down Player / 7 Up Dealer / 7 Down Dealer (sid 3-6, subtype \"updown\") are NOT available: hide them, a bet on them is refused",
+    "7 Up Player / 7 Down Player / 7 Up Dealer / 7 Down Dealer (sid 3-6): betFor = \"updown\" (sub[].subtype), rate = sub.b (2), back only",
+    "7 Down = A, 2-6; 7 Up = 8-K; when that card is a 7 both 7 Up and 7 Down lose half of the amount",
   ],
 };

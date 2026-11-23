@@ -2,13 +2,13 @@
 //   feed   : { t1: [{ mid, autotime, C1, C2, C3 }], t2: [{ mid, sid: "1", gstatus: "1" open | "0" closed }] }   (no selections and no rate in the feed)
 //   result : { mid, sid: "240", win: "6", cards: "10HH,2HH,4HH", newdesc: "240#6", gtype: "worli2" }             (win = the digit)
 // The player chooses a digit, so every digit is its own selection: sid "1-0" … "1-9", nat "0 Single" … "9 Single".
-// The rate is not in the feed: the fixed 9.5 (total return for 1 staked) of the earlier worli2 code is kept.
+// The rate is not in the feed: fixed 9 (total return for 1 staked), the rate the reference site shows for a single digit.
 // Bets are taken only while no card of the round is visible. The feed keeps gstatus "1" after the first two cards are shown;
-// at 9.5 the house has no margin left on the third card, so those bets are refused.
+// with one card left a fixed rate leaves the house no margin, so those bets are refused.
 // Line / Odd / Even / pana bets are not offered (one bet = one digit).
 const { parseCards, settleAmount } = require("./_helpers");
 
-const RATE = 9.5;
+const RATE = 9;
 const MARKET = "single";
 // "7 Single" -> "7"
 const digitOf = (bet) => {
@@ -84,24 +84,24 @@ module.exports = {
 
   cases: (() => {
     const resultDetails = { mid: "127261123205821", sid: "240", win: "6", cards: "10HH,2HH,4HH", desc: "", newdesc: "240#6", gtype: "worli2" };
-    const bet = (digit, details = resultDetails) => ({ sid: "1-" + digit, playerName: digit + " Single", betFor: "single", betType: "L", amount: 100, profit: 850, loss: -100, resultDetails: details });
+    const bet = (digit, details = resultDetails) => ({ sid: "1-" + digit, playerName: digit + " Single", betFor: "single", betType: "L", amount: 100, profit: 800, loss: -100, resultDetails: details });
     return [
-      { name: "the drawn digit wins", bet: bet("6"), want: 850 },
+      { name: "the drawn digit wins", bet: bet("6"), want: 800 },
       { name: "another digit loses", bet: bet("2"), want: -100 },
-      { name: "digit 0 wins on a sum of 10", bet: bet("0", { sid: "334", win: "0", cards: "3DD,4CC,3CC", newdesc: "334#0", gtype: "worli2" }), want: 850 },
+      { name: "digit 0 wins on a sum of 10", bet: bet("0", { sid: "334", win: "0", cards: "3DD,4CC,3CC", newdesc: "334#0", gtype: "worli2" }), want: 800 },
       { name: "digit 0 loses when 6 came", bet: bet("0"), want: -100 },
       { name: "win and text disagree: stake back", bet: bet("6", { sid: "240", win: "6", cards: "10HH,2HH,4HH", newdesc: "240#5", gtype: "worli2" }), want: 0 },
       { name: "unreadable result: stake back", bet: bet("6", { sid: "", win: "", cards: "", newdesc: "", gtype: "worli2" }), want: 0 },
-      { name: "bet of the earlier code (no digit in the name): stake back", bet: { sid: "5", playerName: "5", betFor: "5", betType: "L", amount: 100, profit: 850, loss: -100, resultDetails }, want: 0 },
+      { name: "bet of the earlier code (no digit in the name): stake back", bet: { sid: "5", playerName: "5", betFor: "5", betType: "L", amount: 100, profit: 800, loss: -100, resultDetails }, want: 0 },
     ];
   })(),
 
-  payload: { roundId: "127261123210014", sid: "1-7", rate: "9.5", amount: 100, casinoType: "worli2", eventId: "3040", betFor: "single" },
+  payload: { roundId: "127261123210014", sid: "1-7", rate: "9", amount: 100, casinoType: "worli2", eventId: "3040", betFor: "single" },
   notes: [
-    "One bet = one digit 0-9: sid = '<t2[0].sid>-<digit>' (e.g. 1-7 for digit 7), betFor = single, rate = 9.5 (fixed, not in the feed)",
+    "One bet = one digit 0-9: sid = '<t2[0].sid>-<digit>' (e.g. 1-7 for digit 7), betFor = single, rate = 9 (fixed, not in the feed)",
     "This replaces the earlier format (digit in betFor): the digit now travels in sid",
     "For Line 1 / Line 2 / Odd / Even send one bet per digit; there is no combined bet",
-    "The digit wins when it is the last digit of the sum of the 3 cards (A = 1, 10 = 0); rate is the total return, so 100 on the winner pays 850 profit",
+    "The digit wins when it is the last digit of the sum of the 3 cards (A = 1, 10 = 0); rate is the total return, so 100 on the winner pays 800 profit",
     "Bets are taken only while t2[0].gstatus is 1 and C1, C2, C3 are all still '1' (no card shown); after the first card every bet is refused",
     "Back only (do not send isLay true)",
   ],

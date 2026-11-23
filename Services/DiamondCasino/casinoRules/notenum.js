@@ -6,14 +6,26 @@
 //   result : { rdesc: "Odd  Odd  Odd  Even  Even  Odd#Red  Black  Black  Red  Red  Black#Low  Low  High  Low  High  Low#5  1  7  4  8  3#Baccarat 2 (B1 : 3  |  B2 : 5)",
 //              card: "5HH,ASS,7CC,4DD,8HH,3CC", win: "0", ename: "Note Number" }
 //            rdesc = odd/even of the 6 cards # colour # low (A-5) / high (6-10) # value (A = 1) # baccarat winner or Tie
-// Baccarat 1 / Baccarat 2 is NOT offered: equal points are declared "Tie" and it is not established whether the bets
-// then lose, lose half or get the stake back.
+// Baccarat 1 (cards 1-3) / Baccarat 2 (cards 4-6): last digit of the sum of the three cards (10 = 0), the higher value wins.
+// Provider rules page: when both values are equal "half of the betting amount will be returned" -> half the stake is lost.
 const { parseCards, settleAmount, rdescParts } = require("./_helpers");
 
 const KINDS = { Odd: 0, Even: 0, Black: 1, Red: 1, Low: 2, High: 2 }; // word -> rdesc part
 const OPPOSITE = { Odd: "Even", Even: "Odd", Black: "Red", Red: "Black", Low: "High", High: "Low" };
 const words = (text) => String(text || "").trim().split(/\s+/).filter((word) => word);
 // "Odd Card 5" -> { kind: "Odd", card: 5 };  "Card 5 - Card A" -> { card: 5, value: 1 }
+const BACCARAT = ["Baccarat 1", "Baccarat 2"];
+const BACCARAT_MARKET = "bacc";
+// rdesc part 5: "Baccarat 2 (B1 : 3  |  B2 : 5)" / "Tie (B1 : 4  |  B2 : 4)" -> "Baccarat 1" | "Baccarat 2" | "Tie" | null
+const baccaratWinner = (text) => {
+  const match = String(text || "").trim().match(/^(Baccarat 1|Baccarat 2|Tie)\s*\(\s*B1\s*:\s*(\d)\s*\|\s*B2\s*:\s*(\d)\s*\)$/i);
+  if (!match) return null;
+  const first = Number(match[2]);
+  const second = Number(match[3]);
+  const fromPoints = first > second ? "Baccarat 1" : first < second ? "Baccarat 2" : "Tie";
+  const named = match[1].toLowerCase() == "tie" ? "Tie" : match[1].toLowerCase() == "baccarat 1" ? "Baccarat 1" : "Baccarat 2";
+  return named == fromPoints ? named : null; // name and points must agree
+};
 const readName = (name) => {
   let match = String(name || "").match(/^(Odd|Even|Black|Red|Low|High) Card ([1-6])$/);
   if (match) return { kind: match[1], card: Number(match[2]) };
@@ -43,7 +55,12 @@ module.exports = {
         }
         continue;
       }
-      if (!readName(item.nat)) continue; // Baccarat 1 / 2 and anything unknown is not offered
+      if (BACCARAT.includes(String(item.nat).trim()) && item.subtype == BACCARAT_MARKET) {
+        // back only; both sides are one market
+        selections.push({ sid: item.sid, nat: String(item.nat).trim(), back: Number(item.b) || 0, lay: 0, open: isOpen, market: BACCARAT_MARKET });
+        continue;
+      }
+      if (!readName(item.nat)) continue; // anything unknown is not offered
       selections.push({ sid: item.sid, nat: item.nat, back: Number(item.b) || 0, lay: Number(item.l) || 0, open: isOpen, market: String(item.nat) });
     }
     return { roundId: String(feedData.mid), selections };
@@ -58,13 +75,21 @@ module.exports = {
     return true;
   },
 
-  validateBet() {
+  validateBet(bodyData, selection) {
+    if (selection.market == BACCARAT_MARKET && bodyData.layBackType == "lay") return "This bet is not available";
     return null;
   },
 
   settle(bet) {
-    const name = readName(bet.playerName);
     const parts = rdescParts(bet.resultDetails);
+    if (BACCARAT.includes(String(bet.playerName).trim())) {
+      if (parts.length != 5 || bet.betType != "L") return null;
+      const winner = baccaratWinner(parts[4]);
+      if (!winner) return null;
+      if (winner == "Tie") return Number(bet.loss) / 2; // equal values: half of the stake is lost
+      return settleAmount(bet, winner == String(bet.playerName).trim());
+    }
+    const name = readName(bet.playerName);
     if (!name || parts.length != 5) return null;
     if (name.kind) {
       const list = words(parts[KINDS[name.kind]]);
@@ -86,8 +111,17 @@ module.exports = {
 
   // ───────── tests ─────────
   expect(bet, result) {
-    const name = readName(bet.playerName);
     const cards = String(result.card || "").split(",").map((card) => card.trim());
+    if (BACCARAT.includes(String(bet.playerName).trim())) {
+      const values = cards.map((card) => parseCards(card)[0]);
+      if (cards.length != 6 || values.some((card) => !card || card.low > 10) || bet.betType != "L") return undefined;
+      const point = (list) => list.reduce((sum, card) => sum + (card.low == 10 ? 0 : card.low), 0) % 10;
+      const first = point(values.slice(0, 3));
+      const second = point(values.slice(3));
+      if (first == second) return Number(bet.loss) / 2;
+      return settleAmount(bet, (first > second ? "Baccarat 1" : "Baccarat 2") == String(bet.playerName).trim());
+    }
+    const name = readName(bet.playerName);
     if (!name || cards.length != 6) return undefined;
     const card = parseCards(cards[name.card - 1])[0];
     if (!card || card.low > 10) return undefined;
@@ -125,7 +159,10 @@ module.exports = {
       { name: "Red Card 2 wins on a diamond", bet: bet(20, "Red Card 2", "Red Card 2", "L", 95, -100), want: 95 },
       { name: "exact Card A on card 5 wins", bet: bet("43-1", "Card 5 - Card A", "Card 5", "L", 800, -100), want: 800 },
       { name: "exact Card 9 on card 5 loses", bet: bet("43-9", "Card 5 - Card 9", "Card 5", "L", 800, -100), want: -100 },
-      { name: "Baccarat bet (not offered): stake back", bet: bet(37, "Baccarat 1", "bacc", "L", 105, -100), want: 0 },
+      { name: "Baccarat 1 loses (B1 0, B2 2)", bet: bet(37, "Baccarat 1", "bacc", "L", 105, -100), want: -100 },
+      { name: "Baccarat 2 wins (B1 0, B2 2)", bet: bet(38, "Baccarat 2", "bacc", "L", 105, -100), want: 105 },
+      { name: "Baccarat tie: half the stake is lost", bet: { sid: 37, playerName: "Baccarat 1", betFor: "bacc", betType: "L", amount: 100, profit: 105, loss: -100, resultDetails: { rdesc: "Even  Odd  Odd  Even  Odd  Odd#Black  Red  Black  Black  Black  Black#High  Low  Low  Low  Low  High#6  1  3  2  3  5#Tie (B1 : 0  |  B2 : 0)", card: "6SS,ADD,3SS,2CC,3CC,5CC", win: "0" } }, want: -50 },
+      { name: "Baccarat name and points disagree: stake back", bet: { sid: 37, playerName: "Baccarat 1", betFor: "bacc", betType: "L", amount: 100, profit: 105, loss: -100, resultDetails: { rdesc: "Even  Odd  Odd  Even  Odd  Odd#Black  Red  Black  Black  Black  Black#High  Low  Low  Low  Low  High#6  1  3  2  1  9#Baccarat 1 (B1 : 0  |  B2 : 2)", card: "6SS,ADD,3SS,2CC,ASS,9CC", win: "0" } }, want: 0 },
       { name: "unreadable result: stake back", bet: { sid: 2, playerName: "Odd Card 2", betFor: "Odd Card 2", betType: "L", amount: 100, profit: 101, loss: -100, resultDetails: { rdesc: "Odd  Odd#Red", card: "5HH,ASS", win: "0" } }, want: 0 },
     ];
   })(),
@@ -136,6 +173,6 @@ module.exports = {
     "Exact value of card n (sub item 'Card n' with odds[]): sid = '<sub.sid>-<odds.ssid>' (e.g. 43-1 = Card 5 is an ace), betFor = sub.nat (e.g. Card 5), rate = odds.b, back only",
     "Low = A to 5, High = 6 to 10; the game has only A-10 cards",
     "The feed lists only the bets of the next card; rates change from card to card, so always send the current sid and rate",
-    "Baccarat 1 / Baccarat 2 (subtype bacc) is not available: do not show it as bettable",
+    "Baccarat 1 / Baccarat 2 (subtype bacc): sid = sub.sid, betFor = bacc, rate = sub.b, back only. Baccarat 1 = cards 1-3, Baccarat 2 = cards 4-6 (last digit of the sum, 10 = 0); equal values: half of the amount is lost",
   ],
 };
