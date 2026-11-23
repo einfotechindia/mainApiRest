@@ -18,7 +18,11 @@ const { getShareDataByUserId } = require("../../Helpers/UsersUtils");
 const axios = require("axios");
 
 // only the chip-board casinos: every selection there is its own bet (exposure = stake)
-const UNDO_CASINOS = ["roulette11", "roulette12", "roulette13", "ourroullete"];
+// lottcard (Lottery): its Remove / Clear / Repeat buttons; every number is its own bet as well
+const UNDO_CASINOS = ["roulette11", "roulette12", "roulette13", "ourroullete", "lottcard"];
+// casinos whose "is this round still open" comes from their rule file (feed is not the roulette shape)
+const RULE_FEED_CASINOS = ["lottcard"];
+const casinoRules = require("../../Services/DiamondCasino/casinoRules");
 // removed bets are kept here for audit
 const CANCELLED_COLLECTION = "CasinoBetCancelled";
 
@@ -68,10 +72,20 @@ const casinoBetUndo = async (req, res) => {
     // response body: { message, code, error, data: { data: { mid, lt, sub: [...] } } }
     const liveData = feedResponse.data && feedResponse.data.data ? feedResponse.data.data : null;
     const feed = liveData && liveData.data ? liveData.data : null;
-    if (!feed || !Array.isArray(feed.sub) || `${feed.mid}` !== `${bodyData.roundId}` || !(Number(feed.lt) > 0)) {
-      return SendResponse(res, "error", "Round is closed, bets can not be changed");
+    let openIds = [];
+    if (RULE_FEED_CASINOS.includes(casinoType)) {
+      const rule = casinoRules.get(casinoType);
+      const parsed = rule && feed ? rule.parseFeed(feed) : null;
+      if (!parsed || `${parsed.roundId}` !== `${bodyData.roundId}`) {
+        return SendResponse(res, "error", "Round is closed, bets can not be changed");
+      }
+      openIds = parsed.selections.filter((item) => item.open).map((item) => `${item.sid}`);
+    } else {
+      if (!feed || !Array.isArray(feed.sub) || `${feed.mid}` !== `${bodyData.roundId}` || !(Number(feed.lt) > 0)) {
+        return SendResponse(res, "error", "Round is closed, bets can not be changed");
+      }
+      openIds = feed.sub.filter((item) => item && item.s == 1).map((item) => `${item.i}`);
     }
-    const openIds = feed.sub.filter((item) => item && item.s == 1).map((item) => `${item.i}`);
 
     const roundWhere = { clientId: userId, eventId: eventId, roundId: `${bodyData.roundId}`, casinoType: casinoType };
     let bets = await casinoBetModel.find({ ...roundWhere, ...notDeclared }).sort({ createdAt: -1, _id: -1 }).lean();
