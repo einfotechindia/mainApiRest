@@ -3,11 +3,16 @@ const { verifyToken , isOwnerAndStaff } = require("../../Middlewares/VerifyToken
 const router = express.Router();
 const diamondCasinoController = require("../../Controllers/diamondCasino/diamondCasino.controller");
 const diamondResultController = require("../../Controllers/diamondCasino/diamondResult.Controller");
+const casinoBetUndoController = require("../../Controllers/diamondCasino/casinoBetUndo.controller");
 router.post(
   "/casinoBetPlace",
   verifyToken,
   diamondCasinoController.casinoBetPlace
 );
+
+// roulette chip board: Undo Bet / Clear (own bets of the open round) and the bets of the last round for Repeat
+router.post("/casinoBetUndo", verifyToken, casinoBetUndoController.casinoBetUndo);
+router.post("/casinoLastRoundBets", verifyToken, casinoBetUndoController.casinoLastRoundBets);
 
 router.post(
  "/casinoBetfairBetPlace",
