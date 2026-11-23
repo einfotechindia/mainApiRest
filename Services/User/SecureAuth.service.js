@@ -212,6 +212,17 @@ const clearSecureAuth = async (user) => {
   await client.del(keyOf.appSetup(user._id));
 };
 
+// owner only (operating panel): who has Secure Auth on. No secret, no chat id goes out.
+const adminList = async (loginData, body) => {
+  if (!loginData || loginData.userType !== "owner") return fail("Only owner can see Secure Auth users");
+  const where = { twoFactorEnabled: true };
+  const search = `${body && body.username ? body.username : ""}`.trim().replace(/[^a-zA-Z0-9_.-]/g, "");
+  if (search) where.checkUsername = { $regex: search.toUpperCase() };
+  const users = await UserModel.find(where, { username: 1, name: 1, userType: 1, twoFactorEnabled: 1, twoFactorMethod: 1, twoFactorSecret: 1, telegramChatId: 1, status: 1 }).sort({ username: 1 }).limit(500).lean();
+  const list = users.filter((user) => methodOf(user)).map((user) => ({ username: user.username, name: user.name, userType: user.userType, status: user.status, method: methodOf(user) }));
+  return ok("Secure Auth users", { list: list, total: list.length });
+};
+
 // owner only: a user who lost the phone / the Telegram account
 const adminReset = async (loginData, body) => {
   if (!loginData || loginData.userType !== "owner") return fail("Only owner can reset Secure Auth");
@@ -220,7 +231,9 @@ const adminReset = async (loginData, body) => {
   const user = await UserModel.findOne({ $or: [{ username: username }, { checkUsername: username.toUpperCase() }] }).lean();
   if (!user) return fail("user not found");
   if (!methodOf(user)) return fail("Secure Auth is not enabled for this user");
+  const method = methodOf(user);
   await clearSecureAuth(user);
+  if (method === "telegram") Telegram.sendMessage(user.telegramChatId, `Secure Auth was turned OFF for ${user.username} by the admin.`);
   console.log(`[secureAuth] reset for ${user.username} by ${loginData.username}`);
   return ok(`Secure Auth reset for ${user.username}`);
 };
@@ -278,4 +291,4 @@ const startTelegramPolling = () => {
   })();
 };
 
-module.exports = { status, appSetup, appVerify, telegramConnect, disable, adminReset, loginSecondStep, handleTelegramUpdate, startTelegramPolling, methodOf };
+module.exports = { status, appSetup, appVerify, telegramConnect, disable, adminList, adminReset, loginSecondStep, handleTelegramUpdate, startTelegramPolling, methodOf };

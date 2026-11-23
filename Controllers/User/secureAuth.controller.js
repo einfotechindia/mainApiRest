@@ -10,6 +10,7 @@ const schemas = {
   telegramConnect: Joi.object({ password: Joi.string().max(200).required() }),
   disable: Joi.object({ password: Joi.string().max(200).required(), otpCode: otpField.allow("").optional() }),
   adminReset: Joi.object({ username: Joi.string().trim().max(60).required() }),
+  adminList: Joi.object({ username: Joi.string().trim().max(60).allow("").optional() }),
 };
 
 const run = (name, schema) => async (req, res) => {
@@ -45,5 +46,6 @@ module.exports = {
   telegramConnect: run("telegramConnect", schemas.telegramConnect),
   disable: run("disable", schemas.disable),
   adminReset: run("adminReset", schemas.adminReset),
+  adminList: run("adminList", schemas.adminList),
   telegramWebhook,
 };

@@ -10,6 +10,7 @@ router.post("/app/setup", verifyToken, rateLimit(5, 300, "secureAuthAppSetup"), 
 router.post("/app/verify", verifyToken, rateLimit(10, 300, "secureAuthAppVerify"), SecureAuthController.appVerify);
 router.post("/telegram/connect", verifyToken, rateLimit(5, 300, "secureAuthTgConnect"), SecureAuthController.telegramConnect);
 router.post("/disable", verifyToken, rateLimit(10, 300, "secureAuthDisable"), SecureAuthController.disable);
+router.post("/adminList", verifyToken, rateLimit(60, 60, "secureAuthAdminList"), SecureAuthController.adminList);
 router.post("/adminReset", verifyToken, rateLimit(20, 60, "secureAuthAdminReset"), SecureAuthController.adminReset);
 // called by Telegram (no login token): guarded by the webhook secret header
 router.post("/telegram/webhook", SecureAuthController.telegramWebhook);

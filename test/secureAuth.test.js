@@ -65,11 +65,14 @@ const fakeTelegram = http.createServer((req, res) => {
     check("demo ID can not enable", (await service.appSetup({ ...me, isDemoClient: true })).status === "error");
 
     // ── Google Authenticator ──
+    // app codes change every 30s: start early in a step so the whole block runs inside it
+    while ((Date.now() / 1000) % 30 > 8) await new Promise((resolve) => setTimeout(resolve, 500));
+    const stepTime = Math.floor(Date.now() / 1000);
     const setup = await service.appSetup(me);
     check("app setup gives a QR and a key", setup.status === "success" && /^data:image\/png/.test(setup.data.qrCode) && setup.data.manualKey.length >= 16);
     check("account untouched until a code is verified", (await stored()).twoFactorEnabled === false && !(await stored()).twoFactorSecret);
     check("wrong app code refused", (await service.appVerify(me, { otpCode: "000000" })).status === "error");
-    const codeNow = () => speakeasy.totp({ secret: setup.data.manualKey, encoding: "base32" });
+    const codeNow = () => speakeasy.totp({ secret: setup.data.manualKey, encoding: "base32", time: stepTime });
     r = await service.appVerify(me, { otpCode: codeNow() });
     check("right app code enables", r.status === "success" && (await stored()).twoFactorMethod === "app");
     check("second setup refused while enabled", (await service.appSetup(me)).status === "error" && (await service.telegramConnect(me, { password })).status === "error");
@@ -77,14 +80,14 @@ const fakeTelegram = http.createServer((req, res) => {
     check("login now asks for the app code", r.error === false && r.data && r.data.requires2FA === true && r.data.method === "app" && !r.token);
     check("login with a wrong app code refused", (await login("123123")).error === true);
     check("login with the code used at setup refused (replay)", (await login(codeNow())).error === true);
-    const next = speakeasy.totp({ secret: setup.data.manualKey, encoding: "base32", time: Math.floor(Date.now() / 1000) + 30 });
+    const next = speakeasy.totp({ secret: setup.data.manualKey, encoding: "base32", time: stepTime + 30 });
     check("login with a fresh app code works", loggedIn(await login(next)));
     check("disable with a wrong password refused", (await service.disable(me, { password: "wrong-one", otpCode: next })).status === "error");
     check("disable without a code asks for it", (await service.disable(me, { password })).data.codeRequired === true && (await stored()).twoFactorEnabled === true);
     check("disable with a used code refused", (await service.disable(me, { password, otpCode: next })).status === "error");
     await UserModel.updateOne({ _id: id }, { $set: { twoFactorMethod: null } }); // an account enabled before the method field existed
     check("older account (no method saved) still counts as app", (await service.status(me)).data.method === "app");
-    const later = speakeasy.totp({ secret: setup.data.manualKey, encoding: "base32", time: Math.floor(Date.now() / 1000) - 30 });
+    const later = speakeasy.totp({ secret: setup.data.manualKey, encoding: "base32", time: stepTime - 30 });
     r = await service.disable(me, { password, otpCode: later });
     check("disable with password + code works", r.status === "success" && (await stored()).twoFactorEnabled === false && !(await stored()).twoFactorSecret, r.message);
     check("login works again without a code", loggedIn(await login()));
@@ -141,8 +144,12 @@ const fakeTelegram = http.createServer((req, res) => {
     await service.handleTelegramUpdate({ message: { chat: { id: chatId, type: "private" }, text: again.data.connectionId } });
     check("a bare Connection ID also connects", (await stored()).twoFactorEnabled === true);
     check("a client can not reset someone", (await service.adminReset(me, { username })).status === "error");
+    check("a client can not see the list", (await service.adminList(me, {})).status === "error");
+    const listed = await service.adminList({ userId: "x", username: "owner-test", userType: "owner" }, { username });
+    check("owner list shows the user and its method, nothing secret", listed.data.total === 1 && listed.data.list[0].method === "telegram" && !/Secret|ChatId|password/i.test(JSON.stringify(listed.data)));
     r = await service.adminReset({ userId: "x", username: "owner-test", userType: "owner" }, { username });
-    check("owner reset clears Secure Auth", r.status === "success" && (await stored()).twoFactorEnabled === false);
+    check("owner reset clears Secure Auth and tells the Telegram chat", r.status === "success" && (await stored()).twoFactorEnabled === false && /by the admin/.test(sent[sent.length - 1].text));
+    check("after the reset the user is off the list", (await service.adminList({ userId: "x", username: "owner-test", userType: "owner" }, { username })).data.total === 0);
     for (let i = 0; i < 5; i++) await service.telegramConnect(me, { password: "wrong-one" });
     check("after 5 wrong passwords the right one is refused for a while", (await service.telegramConnect(me, { password })).status === "error");
     check("no code or password went out in any reply", !JSON.stringify([setup.message, connect.message, r]).includes(password));
