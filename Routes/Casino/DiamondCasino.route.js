@@ -14,6 +14,9 @@ router.post(
 router.post("/casinoBetUndo", verifyToken, casinoBetUndoController.casinoBetUndo);
 router.post("/casinoLastRoundBets", verifyToken, casinoBetUndoController.casinoLastRoundBets);
 
+// operating panel: is the provider sending data for this casino right now (reads the casino's own data URL)
+router.post("/casinoFeedStatus", verifyToken, isOwnerAndStaff, require("../../Controllers/diamondCasino/casinoFeedStatus.controller").casinoFeedStatus);
+
 router.post(
  "/casinoBetfairBetPlace",
   verifyToken,

@@ -15,6 +15,8 @@ const COMPLETED = [
   // older-code casinos, real bet + settlement checked
   "3cardj", "cmatch20", "poker", "teen20b", "teenmuf", "teen20c", "teen33", "teen41", "teen42", "lucky15", "aaa2", "roulette11",
   "roulette13", "roulette12", "joker20", "teen3", "joker1", "joker120", "dolidana", "teenunique", "poison", "poison20", "queen",
+  // real bet + settlement checked on 2026-11-24 (rule files added after the older code paid some bets wrongly, and two older-code casinos)
+  "lucky5", "mogambo", "btable", "btable2", "teen20", "race20", "aaa", "card32eu", "goal2", "teen9", "Teen", "goal",
 ];
 
 (async () => {
