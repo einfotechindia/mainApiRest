@@ -239,6 +239,13 @@ const API_PERMISSION_MAP = {
   "/updateCasino": { key: "diamondCasino", action: "update" },
   "/deleteCasino": { key: "diamondCasino", action: "delete" },
   "/declareCasinoResult": { key: "diamondCasinoDeclare", action: "update" },
+  // manual casino result (Routes/Casino/CasinoManualResult.route.js)
+  "/manualPendingRounds": { key: "diamondCasinoDeclare", action: "view" },
+  "/manualRoundDetail": { key: "diamondCasinoDeclare", action: "view" },
+  "/manualHistory": { key: "diamondCasinoDeclare", action: "view" },
+  "/manualPreview": { key: "diamondCasinoDeclare", action: "update" },
+  "/manualProviderRetry": { key: "diamondCasinoDeclare", action: "update" },
+  "/manualDeclare": { key: "diamondCasinoDeclare", action: "update" },
   "/reDeclare": { key: "diamondCasinoReDeclare", action: "update" },
   "/casinoBetList": { key: "diamondBetList", action: "view" },
   "/generateCasinoClientLedger": { key: "diamondLedger", action: "view" },

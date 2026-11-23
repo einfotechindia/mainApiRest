@@ -1029,6 +1029,10 @@ function getDoliDanaDice(card) {
 }
 
 async function selectionResult(betData) {
+  // round cancelled from the manual result screen (Services/DiamondCasino/CasinoManualResult.service.js): stake back
+  if (betData.resultDetails && betData.resultDetails.manualVoid === true) {
+    return 0;
+  }
   let isVirtual = betData.isVirtual ? betData.isVirtual : false;
   let returnAmount = 0;
   if (!isVirtual) {
@@ -5529,5 +5533,9 @@ module.exports = {
   saveCasinoLedgerByDateByCrickTransaction,
   saveResultRedisVirtual,
   newGenerateDiamondLedger,
-  saveBetfairCasinoResults
+  saveBetfairCasinoResults,
+  // used by the manual result flow (preview and provider retry)
+  selectionResult,
+  showResultConvert,
+  fetchRoundWiseResultAndSave
 };
