@@ -186,10 +186,6 @@ const FORMS = {
     field: "cards", suits: "old", slots: alternate(6, "Player A card", "Player B card"),
     build: ({ cards }) => ({ win: teenpattiWinner(cards) == "A" ? "1" : "2" }),
   },
-  teen20: {
-    field: "cards", suits: "old", slots: alternate(6, "Player A card", "Player B card"),
-    build: ({ cards }) => ({ win: teenpattiWinner(cards) == "A" ? "1" : "3" }),
-  },
   teen41: { field: "card", suits: "usual", slots: alternate(6, "Player A card", "Player B card"), build: teen4x },
   teen42: { field: "card", suits: "usual", slots: alternate(6, "Player A card", "Player B card"), build: teen4x },
   teen20b: { field: "card", suits: "usual", slots: alternate(6, "Player A card", "Player B card"), build: teen20bc },

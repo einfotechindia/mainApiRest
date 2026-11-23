@@ -26,6 +26,8 @@ const FORMS = {
   teen1: { field: "card", suits: "usual", slots: [slot("Player"), slot("Dealer")] },
   teen120: { field: "card", suits: "usual", slots: [slot("Player"), slot("Dealer")] },
   teen32: { field: "card", suits: "usual", slots: alternate(6, "Player A card", "Player B card") },
+  // has its own rule file since 2026-11-24 (side bets need the full calculation, not just the winner)
+  teen20: { field: "cards", suits: "old", slots: alternate(6, "Player A card", "Player B card") },
   teen6: { field: "card", suits: "usual", slots: alternate(6, "Player A card", "Player B card") },
   teensin: { field: "card", suits: "usual", ranks: ["2", "3", "4", "5", "6", "7", "8", "9"], slots: alternate(6, "Player A card", "Player B card") },
   trio: { field: "card", suits: "usual", slots: [slot("Card 1"), slot("Card 2"), slot("Card 3")] },
