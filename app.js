@@ -205,6 +205,8 @@ app.use("/v1/user", UserRoutes);
 app.use("/v1/sports", BetRoutes);
 app.use("/v1/casino", DiamondCasinoRoutes);
 app.use("/v1/casinoManualResult", CasinoManualResultRoutes);
+app.use("/v1/secureAuth", require("./Routes/User/SecureAuth.route"));
+require("./Services/User/SecureAuth.service").startTelegramPolling(); // only when TELEGRAM_POLLING=true
 app.use("/v1/decision", DecisionRoutes);
 app.use("/v1/website", WebsiteRoutes);
 app.use("/v1/reports", ReportsRoutes);

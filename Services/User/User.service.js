@@ -2090,12 +2090,14 @@ async function UserLogin(req, res) {
     // ============================================================
     // 9. 2FA / OTP CHECK
     // ============================================================
-    if (user.twoFactorEnabled && user.twoFactorSecret) {
-      const { verifyTOTP } = require("../../Helpers/TwoFactorAuth");
-      const result = verifyTOTP({ userId: user._id, secret: user.twoFactorSecret, otpCode: otp });
+    // Secure Auth: Google Authenticator or Telegram, whichever the user enabled (Services/User/SecureAuth.service.js).
+    // The demo login runs on a real client's account with no password, so it is not asked for that client's code.
+    const SecureAuthService = require("./SecureAuth.service");
+    if (!isDemoClient && SecureAuthService.methodOf(user)) {
+      const result = await SecureAuthService.loginSecondStep(user, otp);
 
       if (result.requires2FA) {
-        return SendResponse(res, "Success", "2FA required", { requires2FA: true });
+        return SendResponse(res, "Success", "2FA required", { requires2FA: true, method: result.method });
       }
       if (result.error) {
         return SendResponse(res, "error", result.error);
