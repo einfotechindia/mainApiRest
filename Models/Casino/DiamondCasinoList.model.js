@@ -73,6 +73,11 @@ let DiamondCasinoListSchema = new Schema({
     type: Boolean,
     default: false,
   },
+  // work on this casino is finished: page built, a real bet placed and its settlement checked (shown / filtered in the operating panel)
+  isCompleted: {
+    type: Boolean,
+    default: false,
+  },
   date: {
     type: Number,
     default: () => moment().startOf("day").unix() * 1000,
