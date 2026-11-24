@@ -89,6 +89,20 @@ const overridesFor = (feed) => {
     const rateKept = Math.abs(savedRate - Number(selection.back)) < 0.001 || Math.abs(savedRate - (Number(selection.back) + 1)) < 0.001;
     const good = accepted.status === "success" && rateKept && refused.status === "error";
     check(`${rule.casinoType}: "${selection.nat}" ${old.back} -> ${selection.back} accepted at the custom rate, refused at the provider's (${moved.length} of ${after.selections.length} selections follow the setting)`, good, `accepted: ${accepted.status} ${accepted.message} rate ${savedRate} | old rate: ${refused.status} ${refused.message}`);
+    // with an Odds Difference set on the casino the custom rate is still the final rate
+    if (good) {
+      const withDifference = { ...casinoData, setting: { ...casinoData.setting, oddsDifference: "0.05" } };
+      const feedWithDifference = applyCustomOdds(clone(feed), custom, rule.casinoType, "0.05");
+      const liveWithDifference = clone(live); liveWithDifference.data.data = feedWithDifference;
+      // the page sends what it shows: the feed's rate less the difference (abj: the rate as it is)
+      const shown = rule.parseFeed(clone(feedWithDifference)).selections.find((item) => `${item.sid}` === `${selection.sid}`);
+      const pageRate = rule.ignoreOddsDifference ? Number(shown.back) : Math.round((Number(shown.back) - 0.05) * 100) / 100;
+      const again = await DiamondCasinoService.checkCasinoOdds(liveWithDifference, body(selection, pageRate), withDifference);
+      const againRate = again && again.data ? Number(again.data.rate) : NaN;
+      const kept = again.status === "success" && (Math.abs(againRate - Number(selection.back)) < 0.001 || Math.abs(againRate - (Number(selection.back) + 1)) < 0.001);
+      check(`${rule.casinoType}: with Odds Difference 0.05 the bet is still taken at ${selection.back}`, kept, `${again.status} ${again.message} rate ${againRate}`);
+      if (!kept) summary.differenceFails = (summary.differenceFails || []).concat(rule.casinoType);
+    }
     if (good) summary.works.push(rule.casinoType);
   }
   // ── 3. older-code casinos (no rule file): the payload differs per casino, so a few usual forms are tried ──
@@ -122,7 +136,21 @@ const overridesFor = (feed) => {
           if (accepted.status !== "success") continue;
           try { refused = await DiamondCasinoService.checkCasinoOdds(liveCopy(), body(item.rate), casinoData); } catch (error) { refused = { status: "error", message: error.message }; }
           const savedRate = accepted.data ? Number(accepted.data.rate) : NaN;
-          if (refused.status === "error" && Math.abs(savedRate - custom[item.key]) < 0.001) proof = `"${item.name}" ${item.rate} -> ${custom[item.key]}`;
+          if (refused.status === "error" && Math.abs(savedRate - custom[item.key]) < 0.001) {
+            proof = `"${item.name}" ${item.rate} -> ${custom[item.key]}`;
+            // An older-code casino is checked with the Odds Difference it really has (several of those code paths can not
+            // take a bet at all once a difference is set, with or without custom odds, so a made-up one proves nothing).
+            const realDifference = Number(casino.setting && casino.setting.oddsDifference) || 0;
+            if (realDifference > 0) {
+              const withDifference = { ...casinoData, setting: { ...(casino.setting || {}) } };
+              const liveWithDifference = clone(live); liveWithDifference.data.data = applyCustomOdds(clone(feed), custom, type, realDifference);
+              let again = null;
+              try { again = await DiamondCasinoService.checkCasinoOdds(liveWithDifference, body(custom[item.key]), withDifference); } catch (error) { again = { status: "error", message: error.message }; }
+              const kept = again.status === "success" && Math.abs(Number(again.data.rate) - custom[item.key]) < 0.001;
+              check(`${type} (older code): with its Odds Difference ${realDifference} the bet is still taken at ${custom[item.key]}`, kept, `${again.status} ${again.message} rate ${again.data ? again.data.rate : ""}`);
+              if (!kept) summary.differenceFails = (summary.differenceFails || []).concat(type);
+            }
+          }
           if (proof) break;
         }
         if (proof) break;
@@ -138,6 +166,7 @@ const overridesFor = (feed) => {
   console.log(`older code, not proven by this test (${legacy.unknown.length}): ${legacy.unknown.join(", ")}`);
   console.log(`older code, no open rate in the feed now (${legacy.noFeed.length}): ${legacy.noFeed.join(", ")}`);
   console.log(`custom odds switched off for (${summary.notSupported.length}): ${summary.notSupported.join(", ")}`);
+  console.log(`Odds Difference not cancelled for (${(summary.differenceFails || []).length}): ${(summary.differenceFails || []).join(", ")}`);
   console.log(`setting has no effect (${summary.noEffect.length}): ${summary.noEffect.join(", ")}`);
   console.log(`no live feed now (${summary.noFeed.length}): ${summary.noFeed.join(", ")}`);
   console.log(failed ? `FAILED: ${failed}` : "ALL PASSED");

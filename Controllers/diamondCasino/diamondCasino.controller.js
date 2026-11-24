@@ -258,7 +258,7 @@ const casinoBetPlace = async (req, res) => {
       // so the bet is accepted and saved at the rate the player was shown
       // only for casinos marked as fixed-odds (customOddsAllowed); where the rates move the provider's rate always stands
       if (casinoData.customOddsAllowed === true && casinoLiveData.data && casinoLiveData.data.data) {
-        require("../../Helpers/CasinoCustomOdds").applyCustomOdds(casinoLiveData.data.data, casinoData.selectionIdArray, casinoData.shortName);
+        require("../../Helpers/CasinoCustomOdds").applyCustomOdds(casinoLiveData.data.data, casinoData.selectionIdArray, casinoData.shortName, casinoData.setting ? casinoData.setting.oddsDifference : 0);
       }
       checkOddsCasinoData = await DiamondCasinoService.checkCasinoOdds(
         casinoLiveData,

@@ -8,6 +8,17 @@ const BACK_FIELDS = ["rate", "b1", "b"];
 // unique roulette by the numbers left, worli fixed rate). Custom odds are ignored for them everywhere.
 const CUSTOM_ODDS_NOT_SUPPORTED = ["sicbo", "sicbo2", "ab3", "ab4", "cmeter1", "ourroullete", "worli", "worli2"];
 const customOddsSupported = (casinoType) => !CUSTOM_ODDS_NOT_SUPPORTED.includes(`${casinoType}`);
+// The casino's "Odds Difference" setting is taken off every back rate afterwards (by the page when it shows the rate, by
+// the API when it checks the bet). A custom rate is meant to be the final rate, so the difference is added here first
+// and the two cancel out. Not for casinos where the API saves the bet at the feed's own rate anyway:
+//   abj (shows and bets the rate as it is), baccarat / baccarat2 (saved as the feed rate + 1),
+//   the older-code casinos that take the rate straight from the feed (API: subFormatCasinos in DiamondCasino.service.js).
+// test/casino/customOdds.test.js checks every casino that allows custom odds against this list.
+const NO_ODDS_DIFFERENCE = [
+  "abj", "baccarat", "baccarat2",
+  "lucky15", "teen3", "dolidana", "teenunique", "joker20", "joker1", "joker120", "roulette11", "roulette12", "roulette13",
+  "poison", "poison20", "teen33", "teen41", "teen42", "aaa2", "teenmuf", "teen20b", "teen20c",
+];
 const positive = (value) => Number(value) > 0 && Number.isFinite(Number(value));
 const keepType = (old, value) => (typeof old === "string" ? `${value}` : value);
 
@@ -67,16 +78,17 @@ const feedSelections = (feed) => {
   return found;
 };
 
-// feed = the provider's feed object; customOdds = { key: rate }; casinoType = the casino's short name.
-// The feed is changed in place and returned.
+// feed = the provider's feed object; customOdds = { key: rate }; casinoType = the casino's short name;
+// oddsDifference = the casino's Odds Difference setting. The feed is changed in place and returned.
 // A rate above 0 replaces the provider's BACK rate; a selection the provider has closed (rate 0) stays closed;
 // lay rates are never changed.
-const applyCustomOdds = (feed, customOdds, casinoType) => {
+const applyCustomOdds = (feed, customOdds, casinoType, oddsDifference) => {
   if (!feed || typeof feed !== "object" || !customOdds || typeof customOdds !== "object") return feed;
   if (!customOddsSupported(casinoType)) return feed;
   if (!Object.keys(customOdds).some((key) => positive(customOdds[key]))) return feed;
+  const difference = !NO_ODDS_DIFFERENCE.includes(`${casinoType}`) && positive(oddsDifference) ? Number(oddsDifference) : 0;
   for (const selection of feedSelections(feed)) {
-    if (positive(customOdds[selection.key])) selection.set(Number(customOdds[selection.key]));
+    if (positive(customOdds[selection.key])) selection.set(Math.round((Number(customOdds[selection.key]) + difference) * 100) / 100);
   }
   return feed;
 };
