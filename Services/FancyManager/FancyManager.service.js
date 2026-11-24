@@ -5,6 +5,15 @@ const { emitToAllActiveUsers} =  require("../../socket.js")
 
 const REDIS_KEY = "fancyManagerConfig";
 
+// cut commission percentage: a number from 0 to 100; returns the error text, or null when it is fine
+const commissionCutError = (value) => {
+  const number = Number(value);
+  if (value === null || `${value}`.trim() === "" || !Number.isFinite(number)) return "Cut commission percentage must be a number";
+  if (number < 0) return "Cut commission percentage cannot be negative";
+  if (number > 100) return "Cut commission percentage cannot be more than 100";
+  return null;
+};
+
 // Sync all active fancy configs to Redis as a JSON string
 async function syncToRedis() {
   try {
@@ -37,7 +46,7 @@ module.exports = {
   // Create fancy config
   Create: async (req, res) => {
     try {
-      const { name, keywords, status, maxBet, betDelay, commission, category } = req.body;
+      const { name, keywords, status, maxBet, betDelay, commission, commissionCut, category } = req.body;
 
       if (!name) return SendResponse(res, "error", "Name is required");
       if (!keywords || !keywords.length) return SendResponse(res, "error", "At least one keyword is required");
@@ -46,6 +55,12 @@ module.exports = {
       const parsedDelay = Number(betDelay) || 0;
       if (parsedDelay < 0) return SendResponse(res, "error", "Bet delay cannot be negative");
       if (parsedDelay > 10) return SendResponse(res, "error", "Bet delay cannot exceed 10 seconds");
+
+      // Validate cut commission percentage (not sent = 0)
+      if (commissionCut !== undefined) {
+        const cutError = commissionCutError(commissionCut);
+        if (cutError) return SendResponse(res, "error", cutError);
+      }
 
       // Check duplicate name
       const existing = await FancyManagerModel.findOne({ name: name.trim(), isDeleted: false });
@@ -65,6 +80,7 @@ module.exports = {
         maxBet: maxBet || 50000,
         betDelay: parsedDelay,
         commission: commission || false,
+        commissionCut: commissionCut !== undefined ? Number(commissionCut) : 0,
         category: category || "normal",
         createdBy: req.loggedInUser?._id,
       });
@@ -82,9 +98,15 @@ module.exports = {
   // Update fancy config
   Update: async (req, res) => {
     try {
-      const { id, name, keywords, status, maxBet, betDelay, commission, category } = req.body;
+      const { id, name, keywords, status, maxBet, betDelay, commission, commissionCut, category } = req.body;
 
       if (!id) return SendResponse(res, "error", "ID is required");
+
+      // Validate cut commission percentage if provided
+      if (commissionCut !== undefined) {
+        const cutError = commissionCutError(commissionCut);
+        if (cutError) return SendResponse(res, "error", cutError);
+      }
 
       // Validate betDelay if provided
       if (betDelay !== undefined) {
@@ -105,6 +127,7 @@ module.exports = {
       if (maxBet !== undefined) updateData.maxBet = maxBet;
       if (betDelay !== undefined) updateData.betDelay = Number(betDelay);
       if (commission !== undefined) updateData.commission = commission;
+      if (commissionCut !== undefined) updateData.commissionCut = Number(commissionCut);
       if (category !== undefined) updateData.category = category;
 
       const updated = await FancyManagerModel.findByIdAndUpdate(id, updateData, { new: true });

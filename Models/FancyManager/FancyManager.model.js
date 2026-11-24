@@ -8,6 +8,7 @@ const FancyManagerSchema = new mongoose.Schema(
     maxBet: { type: Number, default: 50000 },                    // max bet amount allowed
     betDelay: { type: Number, default: 0, min: 0, max: 10 },      // delay in seconds (0-10)
     commission: { type: Boolean, default: false },               // commission on/off
+    commissionCut: { type: Number, default: 0, min: 0, max: 100 }, // cut commission percentage (0-100)
     category: { type: String, default: "normal", enum: ["normal", "extra", "cricketCasino", "oddEven"] },
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: "staff" },
     isDeleted: { type: Boolean, default: false },
