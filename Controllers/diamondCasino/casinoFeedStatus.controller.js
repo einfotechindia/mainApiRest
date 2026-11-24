@@ -42,8 +42,10 @@ const casinoFeedStatus = async (req, res) => {
     if (!feed || typeof feed !== "object" || Object.keys(feed).length === 0) {
       return SendResponse(res, "success", "feed status", { ...base, status: "nodata", note: "Provider sends nothing", lastResults: resultList.length, ms: Date.now() - started });
     }
-    const round = Array.isArray(feed.t1) && feed.t1[0] ? feed.t1[0] : feed;
-    const markets = Array.isArray(feed.sub) ? feed.sub : Array.isArray(feed.t2) ? feed.t2 : [];
+    // three shapes: { t1: [round], t2: [...] } | { mid, sub: [...] } | { t1: { mid, sub: [...] } } (ballbyball)
+    const nested = feed.t1 && !Array.isArray(feed.t1) && typeof feed.t1 === "object" ? feed.t1 : null;
+    const round = nested ? nested : Array.isArray(feed.t1) && feed.t1[0] ? feed.t1[0] : feed;
+    const markets = nested && Array.isArray(nested.sub) ? nested.sub : Array.isArray(feed.sub) ? feed.sub : Array.isArray(feed.t2) ? feed.t2 : [];
     const roundId = round && round.mid !== undefined && round.mid !== null ? `${round.mid}` : "";
     const openMarkets = markets.filter(isOpenMarket).length;
     const status = roundId && roundId !== "0" ? "live" : markets.length > 0 ? "live" : "nodata";

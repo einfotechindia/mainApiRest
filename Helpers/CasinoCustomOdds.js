@@ -19,6 +19,7 @@ const keepType = (old, value) => (typeof old === "string" ? `${value}` : value);
 //                                                                              -> key = "<sid>-<odds sid>"
 //   - three hands in one row (teen9): tsection / lsection / dsectionid         -> key = that section id
 //   - markets holding sections (superover2 / 3): section[].odds[] otype back   -> key = section sid
+//   - the round one level down (ballbyball): t1 = { mid, sub: [...] }          -> key = sid
 const feedSelections = (feed) => {
   const found = [];
   if (!feed || typeof feed !== "object") return found;
@@ -27,8 +28,10 @@ const feedSelections = (feed) => {
     found.push({ key: `${key}`, name: `${name}`, rate: holder[field], set: (value) => { if (positive(holder[field])) holder[field] = keepType(holder[field], value); } });
   };
   const backField = (item) => BACK_FIELDS.find((field) => item[field] !== undefined && item[field] !== null && item[field] !== "");
-  for (const listName of ["t2", "t3", "t4", "sub"]) {
-    const list = feed[listName];
+  // ballbyball keeps the whole round, selections included, one level down: { t1: { mid, sub: [...] } }
+  const lists = ["t2", "t3", "t4", "sub"].map((listName) => feed[listName]);
+  if (feed.t1 && !Array.isArray(feed.t1) && typeof feed.t1 === "object") lists.push(feed.t1.sub);
+  for (const list of lists) {
     if (!Array.isArray(list)) continue;
     for (const item of list) {
       if (!item || typeof item !== "object") continue;
