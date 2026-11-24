@@ -63,6 +63,11 @@ const MAX_BET_DELAY = 20; // seconds, bet api must answer before the server time
 
 // list of blocked ids : diamond casino eventId, international casino gameId, matkaEventId
 const BLOCK_LIST_FIELDS = ["diamondCasinoBlock", "internationalCasinoBlock", "matkaBlock"];
+const BLOCK_LIST_NAMES = {
+  diamondCasinoBlock: "Diamond casino",
+  internationalCasinoBlock: "International casino",
+  matkaBlock: "Matka",
+};
 
 // limit : downline can not have more than upline
 const LIMIT_FIELDS = [...MAX_AMOUNT_FIELDS, ...MAX_PROFIT_LOSS_FIELDS];
@@ -346,6 +351,14 @@ const buildChanges = (bodyData, settingDoc, uplineDoc) => {
       }
       if (!value.every(isBlockId)) {
         changes.errors.push(`${key} must have valid ids only`);
+        return;
+      }
+      // an id blocked by upline is left out of the list = someone tried to unblock it, which only the upline can do
+      const uplineKept = upline.filter((id) => !toStringArray(value).includes(id));
+      if (uplineKept.length) {
+        changes.errors.push(
+          `${BLOCK_LIST_NAMES[key]} ${uplineKept.join(", ")} is blocked by upline, it can be unblocked only from the upline's setting`
+        );
         return;
       }
       // id blocked by upline can not be unblocked here, so only the extra ones are user's own
@@ -927,7 +940,13 @@ const updateGameSportsSetting = async (bodyData, loginData) => {
     const settingDoc = await getSettingDoc(userData, uplineDoc);
 
     const changes = buildChanges(bodyData, settingDoc, uplineDoc);
-    if (changes.errors.length) {
+    // a key with an error is left as it is, the other keys are still saved;
+    // only when nothing at all can be saved the whole request is an error
+    const hasValidChange =
+      Object.keys(changes.selfSet).length > 0 ||
+      changes.selfUnset.length > 0 ||
+      Object.keys(changes.effective).length > 0;
+    if (changes.errors.length && !hasValidChange) {
       return returnResponse("error", changes.errors.join(", "));
     }
 
@@ -999,7 +1018,13 @@ const updateGameSportsSetting = async (bodyData, loginData) => {
       message += `, still locked by upline: ${changes.lockedByUpline.join(", ")}`;
     }
     if (inBackground) message += ", downline update is in progress";
-    return returnResponse("success", message, updatedDoc);
+    if (changes.errors.length) message += `. Not updated: ${changes.errors.join(", ")}`;
+    return returnResponse("success", message, {
+      ...updatedDoc,
+      // keys saved by this request, and the reason for each key that was not
+      updatedKeys: Object.keys(changes.newValues),
+      notUpdated: changes.errors,
+    });
   } finally {
     if (!lockInBackground) await lock.release();
   }
