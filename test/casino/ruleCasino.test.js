@@ -19,7 +19,7 @@ const amount = (x) => (x === null || x === undefined || Number.isNaN(Number(x)) 
 
 (async () => {
   const type = rule.casinoType;
-  const feed = await get("https://casinoapi.tresting.com/v2/api/casinoData?casinoType=" + type);
+  const feed = await get("https://casinoapi.tresting.com/v2/api/casinoData?casinoType=" + (rule && rule.feedType ? rule.feedType : type));
   const feedData = feed && feed.data && feed.data.data;
   const parsedLive = feedData ? rule.parseFeed(feedData) : null;
   ok(`${type}: live feed parsed`, !!parsedLive && parsedLive.selections.length > 0, parsedLive ? parsedLive.selections.length + " selections, round " + parsedLive.roundId : "feed not available");

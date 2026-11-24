@@ -11,7 +11,7 @@ const COMPLETED = [
   // rule-file casinos, real bet + settlement checked
   "trio", "trap", "teensin", "notenum", "lottcard", "ab3", "ab4", "race2", "cmeter1", "lucky7eu", "baccarat2", "worli2", "cricketv3",
   "baccarat", "dtl20", "poker20", "ab20", "dt6", "lucky7", "dt202", "superover", "lucky7eu2", "superover3", "teen120", "superover2",
-  "ourroullete", "teen1", "race17", "patti2", "sicbo2", "teen6", "teen32", "sicbo", "dum10", "dt20",
+  "ourroullete", "teen1", "race17", "patti2", "sicbo2", "teen6", "teen32", "sicbo", "dum10", "dt20", "poker6",
   // older-code casinos, real bet + settlement checked
   "3cardj", "cmatch20", "poker", "teen20b", "teenmuf", "teen20c", "teen33", "teen41", "teen42", "lucky15", "aaa2", "roulette11",
   "roulette13", "roulette12", "joker20", "teen3", "joker1", "joker120", "dolidana", "teenunique", "poison", "poison20", "queen",
