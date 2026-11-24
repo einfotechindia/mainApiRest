@@ -1352,7 +1352,49 @@ const myCashAndParentCash = async (req, res) => {
 
 
 
+// Client account statement by report type (the client's Account Statement page).
+//   POST /v1/diamond/clientStatementByReportType  { reportType, fromDate, toDate, pageNo, size }
+//   reportType: "1" Deposit/Withdraw, "2" Sport, "3" Casino (diamond casino), "4" Third-Party Casino, "" / missing = all
+// Only the logged-in user's own statement: userId and statementFor from the request are not used.
+// The rows, paging and opening balance come from the existing UserService.userStatement, which is not changed:
+// this function only chooses which kinds of entries (statementFor) it is asked for.
+const CASINO_STATEMENTS = ["diamondCasino"];
+const THIRD_PARTY_STATEMENTS = ["internationalCasino", "gameBet"];
+const clientStatementByReportType = async (req, res) => {
+  try {
+    const bodyData = req.body || {};
+    const reportType = String(bodyData.reportType === undefined || bodyData.reportType === null ? "" : bodyData.reportType);
+    if (!["", "1", "2", "3", "4"].includes(reportType)) {
+      return SendResponse(res, "error", "Report type is not valid");
+    }
+    const dateText = /^\d{4}-\d{2}-\d{2}$/;
+    if ((bodyData.fromDate && !dateText.test(String(bodyData.fromDate))) || (bodyData.toDate && !dateText.test(String(bodyData.toDate)))) {
+      return SendResponse(res, "error", "Date must be YYYY-MM-DD");
+    }
+    const pageNo = Math.max(1, parseInt(bodyData.pageNo, 10) || 1);
+    const size = Math.min(100, Math.max(1, parseInt(bodyData.size, 10) || 10));
+
+    const statementBody = { pageNo, size };
+    if (bodyData.fromDate && bodyData.toDate) {
+      statementBody.fromDate = String(bodyData.fromDate);
+      statementBody.toDate = String(bodyData.toDate);
+    }
+    if (reportType == "1") statementBody.statementFor = "ACCOUNT_STATEMENT";
+    if (reportType == "2") statementBody.statementFor = { $nin: ["ACCOUNT_STATEMENT", ...CASINO_STATEMENTS, ...THIRD_PARTY_STATEMENTS] };
+    if (reportType == "3") statementBody.statementFor = { $in: CASINO_STATEMENTS };
+    if (reportType == "4") statementBody.statementFor = { $in: THIRD_PARTY_STATEMENTS };
+
+    const UserService = require("../User/User.service");
+    const returnData = await UserService.userStatement(req.loggedInUser, statementBody);
+    return SendResponse(res, returnData.status, returnData.message, returnData.data);
+  } catch (error) {
+    console.log("clientStatementByReportType error", error);
+    return SendResponse(res, "error", "Something went wrong");
+  }
+};
+
 module.exports = {
+  clientStatementByReportType,
   mondayToMondayReportProfitLoss,
   userProfitLossCrick,
   userProfitLossCrickMarketWise,

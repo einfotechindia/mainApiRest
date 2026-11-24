@@ -63,6 +63,14 @@ router.post(
 );
 
 
+// client's Account Statement page: statement by report type (Services/Reports/diamond.service.js)
+router.post(
+  "/clientStatementByReportType",
+  verifyToken,
+  (req, res) => require("../Services/Reports/diamond.service").clientStatementByReportType(req, res)
+);
+
+
 // without verification
 router.post(
   "/getUndeclareBetsListGroupwise",
