@@ -2090,7 +2090,7 @@ async function UserLogin(req, res) {
     // ============================================================
     // 9. 2FA / OTP CHECK
     // ============================================================
-    // Secure Auth: Google Authenticator or Telegram, whichever the user enabled (Services/User/SecureAuth.service.js).
+    // Secure Auth: Google Authenticator code, when the user has enabled it (Services/User/SecureAuth.service.js).
     // The demo login runs on a real client's account with no password, so it is not asked for that client's code.
     const SecureAuthService = require("./SecureAuth.service");
     if (!isDemoClient && SecureAuthService.methodOf(user)) {

@@ -365,12 +365,8 @@ const UserSchema = new mongoose.Schema(
       type: String,
       default: null,
     },
-    // Secure Auth method: "app" (Google Authenticator) or "telegram"; null = older accounts (app) or not enabled
+    // Secure Auth method: "app" (Google Authenticator); null = older accounts (app) or not enabled
     twoFactorMethod: {
-      type: String,
-      default: null,
-    },
-    telegramChatId: {
       type: String,
       default: null,
     },
