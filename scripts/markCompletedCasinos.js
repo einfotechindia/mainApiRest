@@ -18,7 +18,7 @@ const COMPLETED = [
   // real bet + settlement checked on 2026-11-24 (rule files added after the older code paid some bets wrongly, and two older-code casinos)
   "lucky5", "mogambo", "btable", "btable2", "teen20", "race20", "aaa", "card32eu", "goal2", "teen9", "Teen", "goal",
   // 2026-11-24 (later): abj moved to a rule file, teen8 Total / Any settle, worli and card32 bet through the page
-  "abj", "teen8", "worli", "card32",
+  "abj", "teen8", "worli", "card32", "ballbyball",
 ];
 
 (async () => {
