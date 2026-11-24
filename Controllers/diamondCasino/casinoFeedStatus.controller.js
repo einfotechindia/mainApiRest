@@ -39,6 +39,12 @@ const casinoFeedStatus = async (req, res) => {
     const outer = body && body.data ? body.data : null;
     const feed = outer && outer.data ? outer.data : null;
     const resultList = outer && outer.result ? (Array.isArray(outer.result) ? outer.result : Array.isArray(outer.result.res) ? outer.result.res : []) : [];
+    // the crash game (avaitor) has no feed object: { loopData, dataEmitter: { roundId, isBetting, gameStatus } }
+    if (outer && outer.dataEmitter && outer.dataEmitter.roundId) {
+      const state = outer.dataEmitter;
+      return SendResponse(res, "success", "feed status", { ...base, status: "live", roundId: `${state.roundId}`, markets: 1, openMarkets: state.isBetting ? 1 : 0, lastResults: 0, ms: Date.now() - started,
+        note: `Crash game, round ${state.gameStatus || ""}`.trim() });
+    }
     if (!feed || typeof feed !== "object" || Object.keys(feed).length === 0) {
       return SendResponse(res, "success", "feed status", { ...base, status: "nodata", note: "Provider sends nothing", lastResults: resultList.length, ms: Date.now() - started });
     }
