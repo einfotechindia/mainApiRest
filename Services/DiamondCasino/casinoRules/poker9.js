@@ -232,3 +232,6 @@ module.exports = {
     "Cards: Player n holds C(n) and C(n+6); C13 … C17 are the board",
   ],
 };
+// the hand evaluator, shared with poker.js (Poker 1-Day)
+module.exports.bestOfSeven = bestOfSeven;
+module.exports.compareHands = compare;
