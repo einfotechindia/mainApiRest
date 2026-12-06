@@ -80,7 +80,7 @@ const feedSelections = (feed) => {
 
 // feed = the provider's feed object; customOdds = { key: rate }; casinoType = the casino's short name;
 // oddsDifference = the casino's Odds Difference setting. The feed is changed in place and returned.
-// A rate above 0 replaces the provider's BACK rate; a selection the provider has closed (rate 0) stays closed;
+// A rate above 0 and not above the provider's rate replaces the provider's BACK rate; a selection the provider has closed (rate 0) stays closed;
 // lay rates are never changed.
 const applyCustomOdds = (feed, customOdds, casinoType, oddsDifference) => {
   if (!feed || typeof feed !== "object" || !customOdds || typeof customOdds !== "object") return feed;
@@ -88,7 +88,10 @@ const applyCustomOdds = (feed, customOdds, casinoType, oddsDifference) => {
   if (!Object.keys(customOdds).some((key) => positive(customOdds[key]))) return feed;
   const difference = !NO_ODDS_DIFFERENCE.includes(`${casinoType}`) && positive(oddsDifference) ? Number(oddsDifference) : 0;
   for (const selection of feedSelections(feed)) {
-    if (positive(customOdds[selection.key])) selection.set(Math.round((Number(customOdds[selection.key]) + difference) * 100) / 100);
+    // a custom rate may only lower the provider's rate: one above the rate the provider sends now is not used
+    // (the provider's own rate stays), so a player can never get more than the original odds
+    const custom = customOdds[selection.key];
+    if (positive(custom) && Number(custom) <= Number(selection.rate)) selection.set(Math.round((Number(custom) + difference) * 100) / 100);
   }
   return feed;
 };

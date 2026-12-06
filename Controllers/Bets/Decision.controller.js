@@ -45,6 +45,7 @@ const fancyListModel = require("../../Models/fancyList.model");
 const internationalCasinoBetList = require("../../Models/BetsList/InternationalCasinoBetsList.model");
 const directUserShareModel = require("../../Models/User/directUserShareModel");
 const PlayModel = require("../../Models/Play.model");
+const { GetFromRedis } = require("../../Services/FancyManager/FancyManager.service.js")
 
 
 const BetService = require("../../Services/Sports/Bet.service");
@@ -52,6 +53,47 @@ const DecisionService = require("../../Services/Sports/Decision.service");
 const { msg } = require("../../Helpers/MessageHelper");
 const { getUserIdByUsername, getShareChainData } = require("../../Helpers/UsersUtils");
 const { acquireDecisionLock, releaseDecisionLock } = require("../../Helpers/DecisionQueue");
+
+
+
+const calculateMatchedCutAmount = (bets = []) => {
+  const groups = new Map();
+
+  for (const bet of bets) {
+    const amount = Number(bet.amount) || 0;
+    const run = String(bet.run);
+    const odds = Number(bet.odds);
+    const type = bet.type;
+
+    if (
+      amount <= 0 ||
+      !["Y", "N"].includes(type) ||
+      !Number.isFinite(odds)
+    ) continue;
+
+    const key = `${run}_${odds}`;
+
+    if (!groups.has(key)) {
+      groups.set(key, { Y: 0, N: 0 });
+    }
+
+    groups.get(key)[type] += amount;
+  }
+
+  let cutAmount = 0;
+
+  for (const group of groups.values()) {
+    // Only same run + same odds + opposite type
+    const matchedAmount = Math.min(group.Y, group.N);
+
+    // Both YES and NOT matched turnover will be excluded
+    cutAmount += matchedAmount * 2;
+  }
+
+  return Number(cutAmount.toFixed(2));
+};
+
+
 
 const sessionDecision = async (req, res) => {
   const startTime = new Date();
@@ -146,16 +188,9 @@ const sessionDecision = async (req, res) => {
       }
     }
 
-
-    //sessionWhere.userId = new ObjectId("6aad1dc729c980aed7cbd283")
-    
-
-
     const sessionBetList = await BetService.getFancyBetList(sessionWhere);
     let sessionLength = sessionBetList.length
 
-
-  
     await caclculateTime(startTime, "sessionBetList")
 
     if (sessionBetList.length < 1) {
@@ -177,9 +212,17 @@ const sessionDecision = async (req, res) => {
     let finalClientArray = [];
     let socketDecisionIdArray = []
 
+
+    let isFancyTurnoverCut = process.env.IS_FANCY_TURNOVER_CUT_WITH_SAME_AMOUNT == "true" ? true : false
+    // per client, per run + odds: total Yes and No amount (only used when isFancyTurnoverCut is on)
+    let turnoverBook = {};
+    
+
+  
     sessionBetList.map((sessionData) => {
       let hasKey = finalClientArray.hasOwnProperty(sessionData.userId);
       let gtype = "Normal"
+      fancyName = sessionData.sessionName
       if (sessionData.gtype && sessionData.gtype != "") {
         gtype = sessionData.gtype
       }
@@ -207,6 +250,8 @@ const sessionDecision = async (req, res) => {
       }
 
       if (!sessionData.isDeleted) {
+        // run + odds of the bet as placed (oddeven below changes sessionData.odds)
+        let turnoverKey = `${sessionData.userId}_${Number(sessionData.run)}_${Number(sessionData.odds)}`;
         if (gtype == "cricketcasino") {
           if (lastDigitDecisionRun == sessionData.run) {
             finalClientArray[sessionData.userId].profitLoss +=
@@ -248,8 +293,25 @@ const sessionDecision = async (req, res) => {
           }
         }
 
-        finalClientArray[sessionData.userId].sessionTurnOver +=
-          sessionData.amount;
+        if (isFancyTurnoverCut) {
+          // Yes and No bets on the same run and odds cut each other: equal amounts cancel, otherwise only the
+          // difference counts. The turnover gets the change of |Yes - No| that this bet makes for its run + odds.
+          if (!turnoverBook[turnoverKey]) {
+            turnoverBook[turnoverKey] = { Y: 0, N: 0 };
+          }
+          let book = turnoverBook[turnoverKey];
+          let netBefore = Math.abs(book.Y - book.N);
+          if (sessionData.type == "N") {
+            book.N += Number(sessionData.amount);
+          } else {
+            book.Y += Number(sessionData.amount);
+          }
+          finalClientArray[sessionData.userId].sessionTurnOver +=
+            Math.abs(book.Y - book.N) - netBefore;
+        } else {
+          finalClientArray[sessionData.userId].sessionTurnOver +=
+            sessionData.amount;
+        }
       }
 
     });
@@ -276,6 +338,27 @@ const sessionDecision = async (req, res) => {
           }
         });
     directUserShareData = convertKeyObject(directUserShareData, "userId")
+
+
+    let commissionCut = 0
+    let fancyManager = await GetFromRedis()
+    if (fancyManager && fancyManager.length > 0) {
+      const matchedManager = fancyManager.find(manager =>
+        manager.keywords?.some(keyword => {
+          const regex = new RegExp(
+            `\\b${keyword.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`,
+            'i'
+          );
+          return regex.test(fancyName);
+        })
+      );
+      if (matchedManager) {
+        commissionCut = Number(matchedManager.commissionCut)/100
+      }
+    }
+    
+
+    
 
     let insertTransactionLog = [];
     let crickInsertTransactionLog = [];
@@ -437,6 +520,7 @@ const sessionDecision = async (req, res) => {
           commInsert = 1;
         }
 
+        
         if (commInsert) {
           let commissionData = {};
           if (gtype != "betfair") {
@@ -444,7 +528,8 @@ const sessionDecision = async (req, res) => {
               profitLoss,
               sessionTurnOver,
               matchShareArray,
-              directShareData
+              directShareData,
+              commissionCut
             );
           } else {
             commissionData = betfairFancyCommissionHelper(
@@ -3845,8 +3930,6 @@ const completeSportList = async (req, res) => {
           }
         });
       }
-
-
       sendData = marketData;
       var cricRes = await CrickTransactionLogModel.aggregate([
         {
@@ -3859,11 +3942,23 @@ const completeSportList = async (req, res) => {
           $group: {
             _id: "$marketId",
             totalProfitLoss: { $sum: `$${userType + "ProfitLoss"}` },
+            // userComm: {
+            //       $sum: {
+            //         $cond: [
+            //           {
+            //             $and: [{ $eq: ["$isComm", 1] } , { $eq: ["$transactionType", "profitLoss"] }],
+            //           },
+            //           `$${userType + "ProfitLoss"}`,
+            //           0,
+            //         ],
+            //       },
+            //     },
           },
         },
       ]);
 
 
+      _d(cricRes , "cricRes")
 
       if (cricRes) {
         cricRes.map((data, key) => {

@@ -28,5 +28,12 @@ router.post("/broadcast", verifyToken, isOwnerAndStaff, TalkstryController.broad
 router.post("/sendOtp", verifyToken, isOwnerAndStaff, TalkstryController.sendOtp);
 router.post("/verifyOtp", verifyToken, isOwnerAndStaff, TalkstryController.verifyOtp);
 
+// Daily report (panel > TalksTry > Report Cron; talksTryCron.js sends it at the saved times)
+router.post("/report/setting", verifyToken, isOwnerAndStaff, TalkstryController.reportSetting);
+router.post("/report/settingSave", verifyToken, isOwnerAndStaff, TalkstryController.reportSettingSave);
+router.post("/report/preview", verifyToken, isOwnerAndStaff, TalkstryController.reportPreview);
+router.post("/report/sendNow", verifyToken, isOwnerAndStaff, TalkstryController.reportSendNow);
+router.post("/report/data", verifyToken, isOwnerAndStaff, TalkstryController.reportData);
+
 module.exports = router;
 module.exports.rawRouter = rawRouter;

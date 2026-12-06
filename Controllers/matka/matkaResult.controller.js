@@ -13,6 +13,7 @@ const MatkaBetsModel = require("../../Models/Matka/MatkaBets.model");
 const matkaResultChartModel = require("../../Models/Matka/matkaResultChart.model");
 const ledgerModel = require("../../Models/Ledger.model");
 const sportModel = require("../../Models/sportList.model");
+const directUserShareModel = require("../../Models/User/directUserShareModel");
 const Joi = require("joi");
 const { 
   _dx,
@@ -274,37 +275,31 @@ const matkaResult = async (req, res) => {
     clientListData = await convertKeyObject(clientListData, "userId");
   }
 
-  let shareData = await ShareModel.find(
-    {
-      userId: { $in: clientIdArray },
-    },
-    {
-      userId: 1,
-      clientMatkaCommission: 1,
-      agentMatkaShare: 1,
-      agentMatkaCommission: 1,
-      superagentMatkaShare: 1,
-      superagentMatkaCommission: 1,
-      masterMatkaShare: 1,
-      masterMatkaCommission: 1,
-      subadminMatkaShare: 1,
-      subadminMatkaCommission: 1,
-      adminMatkaShare: 1,
-      adminMatkaCommission: 1,
-      superadminMatkaShare: 1,
-      superadminMatkaCommission: 1,
-      subownerMatkaShare: 1,
-      subownerMatkaCommission: 1,
-      ownerMatkaShare: 1,
-      ownerMatkaCommission: 1,
-    }
-  );
-  shareData = convertKeyObject(shareData, "userId");
+  
+
+  let [shareData, directUserShareData] = await Promise.all([
+        ShareModel.find({ userId: { $in: clientIdArray } }),
+        directUserShareModel.find({ userId: { $in: clientIdArray } })
+    ])
+  
+  if (shareData) {
+        shareData = convertKeyObject(shareData, "userId");
+  }
+  
+  if (directUserShareData) {
+        directUserShareData = convertKeyObject(directUserShareData, "userId")
+  }
+  
+  
+  
+  
 
   let userLedgerObj = {};
   let userLedger = [];
   let profitLossPositionObj = {};
   let profitLossPositionArray = [];
+
+  let crickTransactionArray = [];
 
   let updateProfitLossInBetsModel = [];
 
@@ -359,9 +354,16 @@ const matkaResult = async (req, res) => {
     let ownerId = data.ownerId;
 
     let clientShareData = [];
+    let directShareData = [];
     if (shareData[clientId]) {
       clientShareData = shareData[clientId];
     }
+
+    if (directUserShareData[clientId]) {
+        directShareData = directUserShareData[clientId]?.shareData;
+    }
+    
+
 
     let clientData = {};
     if (clientListData[clientId]) {
@@ -552,7 +554,7 @@ const matkaResult = async (req, res) => {
       };
       statementLog.push(statement);
     }
-
+    
     let profitLossObj = {
       updateOne: {
         filter: { _id: data._id },
@@ -702,10 +704,7 @@ const generateMatkaLedger = async (matkaEventId,dateWhere , showDate , todayDate
         $group: groupCond,
       },
     ]);
-
-
-//    _dx(matkaTransactionPerday , "matkaTransactionPerday")
-
+    
 
     matkaTransactionPerday.map((transaction)=>{
       clientIdArray.push(transaction._id)

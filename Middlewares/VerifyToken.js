@@ -52,6 +52,17 @@ async function verifyToken(req, res, next) {
       return SendResponse(res, "Unauthorized", msg("auth.authTokenRequired"));
     }
 
+    // Multi Login (diamondAdmin /app/multiLogin): its token is the parent's token plus multiLoginId.
+    // Only for such tokens: refuse when that login is locked / logged out / changed, or when none of its privileges
+    // allows this API (Helpers/MultiLoginGuard.js). Normal tokens never enter this block.
+    if (decodedToken.multiLoginId) {
+      const MultiLoginGuard = require("../Helpers/MultiLoginGuard");
+      const refused = await MultiLoginGuard.checkRequest(decodedToken, req);
+      if (refused) {
+        return SendResponse(res, refused.status, refused.message);
+      }
+    }
+
     const currentHash = crypto
       .createHash("sha256")
       .update(clientIp)
@@ -97,7 +108,8 @@ async function verifyToken(req, res, next) {
       return SendResponse(res, "Unauthorized", msg("auth.invalidUser"));
     }
 
-    if (!user.jwtToken || user.jwtToken === "") {
+    // a multi login has its own session (checked above), so it does not need the parent to be logged in right now
+    if ((!user.jwtToken || user.jwtToken === "") && !decodedToken.multiLoginId) {
       return SendResponse(res, "Unauthorized", msg("auth.tokenExpired"));
     }
     

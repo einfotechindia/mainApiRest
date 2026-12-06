@@ -284,14 +284,17 @@ const UpdateUserCoins = async (
       const usertypeId = `${userData.userType}Id`;
 
       let creatorDepositWithdrawType = msg("depositWithdraw.depositTo", { username: userData.username });
-      let userDepositWithdrawType = msg("depositWithdraw.depositTo", { username: userData.username });
+      let userDepositWithdrawType = msg("depositWithdraw.depositTo", { username: userData.username , creatorUsername : `${creatorData.name}(${creatorData.username})` ,parentUsername : `${parentData.name}(${parentData.username})` });
       let userStatementStatus = "deposit";
 
       if (transactionAmount < 0) {
         creatorDepositWithdrawType = msg("depositWithdraw.withdrawFrom", { username: userData.username });
-        userDepositWithdrawType = msg("depositWithdraw.withdrawFrom", { username: userData.username });
+        userDepositWithdrawType = msg("depositWithdraw.withdrawFrom", { username: userData.username , creatorUsername : `${creatorData.name}(${creatorData.username})` ,parentUsername : `${parentData.name}(${parentData.username})` });
         userStatementStatus = "withdraw";
       }
+
+
+     // _d(userDepositWithdrawType , "userDepositWithdrawType")
 
       // CREATOR + USER TRANSACTION LOGS
       const [creatorTransaction, userTransaction] = await Promise.all([
@@ -370,25 +373,41 @@ const UpdateUserCoins = async (
       });
 
       const userCrickMsgKey = transactionAmount < 0 ? "crick.withdrawRemark" : "crick.depositRemark";
+
       const userRemarkCrick = msg(userCrickMsgKey, {
-        userRemark, username: userData.username, creatorUsername: creatorData.username,
-        amount: Math.abs(Math.round(transactionAmount / COINS_DIVIDER)), dateTime: _date_time(),
+        userRemark,
+        username: `${userData.username}(${userData.name})`,
+        creatorUsername: creatorData.username,
+        amount: Math.abs(Math.round(transactionAmount / COINS_DIVIDER)),
+        dateTime: _date_time(),
+        creatorUsername: `${creatorData.name}(${creatorData.username})`,
+        parentUsername: `${parentData.username}`
       });
 
+      //_d(userRemarkCrick , "userRemarkCrick")
+
       const crickCreatorTx = {
-        amount: creatorCoinsUpdated, [`${creatorData.userType}ProfitLoss`]: creatorCoinsUpdated,
-        transactionType: "depositWithdrawal", remarks: creatorRemarkCrick,
+        amount: creatorCoinsUpdated,
+        [`${creatorData.userType}ProfitLoss`]: creatorCoinsUpdated,
+        transactionType: "depositWithdrawal",
+        remarks: creatorRemarkCrick,
         userId: creatorData.userId, creatorId: creatorData.userId,
         [`${creatorData.userType}Id`]: creatorData.userId, ...(isCash ? { isCash: true } : {}),
       };
 
       const crickUserTx = {
-        amount: transactionAmount, transactionType: "depositWithdrawal", remarks: userRemarkCrick,
-        userId: userData.userId, creatorId: creatorData._id,
+        amount: transactionAmount,
+        transactionType: "depositWithdrawal",
+        remarks: userRemarkCrick,
+        userId: userData.userId,
+        creatorId: creatorData._id,
         [`${userData.userType}Id`]: userData.userId,
         [`${userData.userType}ProfitLoss`]: transactionAmount, ...(isCash ? { isCash: true } : {}),
       };
 
+
+      //_d(crickUserTx, "crickUserTx")
+      
       const [crickTxCreator, crickTxUser] = await Promise.all([
         crickTransactionLModel.create(session ? [crickCreatorTx] : crickCreatorTx, session ? { session } : undefined),
         crickTransactionLModel.create(session ? [crickUserTx] : crickUserTx, session ? { session } : undefined),

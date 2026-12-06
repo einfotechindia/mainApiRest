@@ -386,6 +386,14 @@ const SettingSchema = new mongoose.Schema(
       type: Number,
       default: 36,
     },
+    bookmakerBetDelay: {
+      type: Number,
+      default: 0,
+    },
+     fancyBetDelay: {
+      type: Number,
+      default: 0,
+    },
   },
   {
     timestamps: true,

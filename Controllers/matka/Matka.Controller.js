@@ -34,7 +34,8 @@ const {
   dateWhereCond,
   _date,
   getSettingData,
-  isBetweenTime
+  isBetweenTime,
+  getUserSportsSetting
 } = require("../../Helpers/CommonHelper");
 const moment = require("moment");
 
@@ -341,6 +342,11 @@ const matkaPlaceBet = async (req, res) => {
     );
   }
 
+
+ 
+  
+  
+
   let matkaData = await getMatkaByMatkaEventId(req);
   if (matkaData.status == "error") {
     return SendResponse(res, "error", matkaData.message);
@@ -351,6 +357,29 @@ const matkaPlaceBet = async (req, res) => {
   if (!matkaData.matkaStatus || !matkaData.betStatus) {
     return SendResponse(res, "error", "bet is blocked by admin");
   }
+
+  let sportsSetting = await getUserSportsSetting(loginData?.userId)
+  
+    if (
+      Array.isArray(sportsSetting?.matkaBlock) &&
+      sportsSetting.matkaBlock.length > 0
+    ) {
+      const matkaBlock = sportsSetting.matkaBlock;
+  
+      const isCasinoBlocked = matkaBlock.some(
+        (casino) => String(casino) === String(matkaData.matkaEventId)
+      );
+  
+      if (isCasinoBlocked) {
+        return SendResponse(
+          res,
+          "error",
+          "This Matka  Is Blocked By Admin"
+        );
+      }
+    }
+  
+  
   let amount = bodyData.amount;
 
 
@@ -594,8 +623,6 @@ const matkaBetList = async (req, res) => {
   if (isDeclare && bodyData.isDeclare != "all") {
     where.isDeclare = bodyData.isDeclare;
   }
-
-  // where.isDeleted = false;
 
   if (deletedKey) {
     let inData = [0, false];

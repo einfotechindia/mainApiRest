@@ -1263,16 +1263,17 @@ const halkaBhariSettlement = async (req, res) => {
       userId: new ObjectId(userId),
       status: 1,
       isDeleted: false,
-      isDeleted: 0,
+      isDeleted: 0, 
     })
 
     if (!isDirect) {
       userWhere.userType  = downlineUserType
     }
-
+    
     let userData = await UserModel.findOne(
       userWhere
-    );
+    )
+
 
     if (!userData && !bodyData.isBsf) {
       return SendResponse(res, "error", "you are not authorised to settle this user");
@@ -1343,10 +1344,11 @@ const halkaBhariSettlement = async (req, res) => {
     
   
       if (updateCoins > 0) {
-        userCrickRemark = `${bodyData?.remark ? bodyData?.remark + "- " : ""} ${loginData.username} Cash Received From ${userData.username} (${userData.name}) [${_date_time()}]`;
+        userCrickRemark = `${bodyData?.remark ? bodyData?.remark + "- " : ""} ${creatorData.username} (${creatorData.name}) Cash Received From ${userData.username} (${userData.name}) - Done By ${loginData.username} [${_date_time()}]`;
       } else {
-        userCrickRemark = `${bodyData?.remark ? bodyData?.remark + "- " : ""} ${loginData.username} Cash Paid To ${userData.username} (${userData.name}) [${_date_time()}]`;
+        userCrickRemark = `${bodyData?.remark ? bodyData?.remark + "- " : ""} ${creatorData.username} (${creatorData.name}) Cash Paid To ${userData.username} (${userData.name}) - Done By ${loginData.username} [${_date_time()}]`;
       }
+    
     
     
      let eventName = `Cash Liya Done By  ${loginData.username} (${loginData.name}) To ${userData.username} (${userData.name})`;
@@ -1383,16 +1385,10 @@ const halkaBhariSettlement = async (req, res) => {
     
 
     
-   
 
 
     let crickInsert = await crickTransaction.create(userCrickTransactionLog);
 
-
-    _d(bodyData , "bodyData")
-    _d(updateCoins , "updateCoins")
-    _d(coins , "coins")
-       
     let userLedgerObj = {
       userId: userData.userId,
       userType: userData.userType,

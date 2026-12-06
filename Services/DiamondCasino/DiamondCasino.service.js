@@ -81,10 +81,13 @@ const checkCasinoData = async (bodyData) => {
     return returnResponse("error", "casino Not Found");
   }
 
-  if (bodyData.amount > casinoData.maxStake) {
+
+
+  const maxAmount = Number(casinoData?.maxStake) || 0
+  if (bodyData.amount > maxAmount) {
     return returnResponse(
       "error",
-      `amount can not be greater than casino Max Amount ${casinoData.maxStake}`
+      `amount can not be greater than casino Max Amount ${maxAmount}`
     );
   }
 
@@ -517,6 +520,7 @@ const checkCasinoOddsByRule = async (rule, casinoApiData, bodyData, casinoData =
 };
 
 let checkCasinoOdds = async (casinoApiData, bodyData, casinoData = {}) => {
+  
   const casinoRule = casinoRules.get(bodyData.casinoType);
   if (casinoRule) {
     return checkCasinoOddsByRule(casinoRule, casinoApiData, bodyData, casinoData);
@@ -588,9 +592,6 @@ let checkCasinoOdds = async (casinoApiData, bodyData, casinoData = {}) => {
     roundId = casinoApiData.data.mid;
   }
 
-
-  // roulette (Beach Roulette, Roulette 13) — sub[] ke field chhote naam me aate hain:
-  // i (id), n (number / naam), b (rate), s (1 = bet khuli). Inhe baaki games jaise naam de do.
   if (casinoApiData.data && rouletteCasinos.includes(casinoApiData.data.gtype)) {
     oddsFinalData = (casinoApiData.data.sub || []).map((item) => ({
       sid: item.i,

@@ -81,15 +81,15 @@ async function runGenerateDiamondLedger(trigger = "cron") {
 }
 
 
-// cron.schedule("*/5 * * * * *", async () => {
-//   console.log("Running cron job... at every 5 sec");
-//   await saveResultRedis();
-// });
+cron.schedule("*/5 * * * * *", async () => {
+  console.log("Running cron job... at every 5 sec");
+  await saveResultRedis();
+});
 
-// cron.schedule("*/60 * * * * *", async () => {
-//   console.log("Running cron job for saveResultRedisVirtual... at every 5 sec");
-//   await saveResultRedisVirtual();
-// });
+cron.schedule("*/60 * * * * *", async () => {
+  console.log("Running cron job for saveResultRedisVirtual... at every 5 sec");
+  await saveResultRedisVirtual();
+});
 
 // cron.schedule("*/5 * * * * *", async () => {
 //   console.log("Running cron job for saveBetfairCasinoResults... at every 5 sec");

@@ -2372,6 +2372,11 @@ const updateExposureOfUser = async (req, res) => {
     let userId = userData.userDetails.userId;
     let userType = userData.userDetails.userType;
     let totalUserCoins = await getUserCoinsByTransactionTable(userId);
+
+
+   _d(totalUserCoins, "totalUserCoins")
+    
+
     let updateCoins = totalUserCoins?.totalCoins ? totalUserCoins.totalCoins : 0
     if (updateCoins < 0) {
       updateCoins = -1 * updateCoins
@@ -2404,8 +2409,10 @@ const updateExposureOfUser = async (req, res) => {
       await TransactionLogModel.create(insertTransactionLog);
 
 
-      await updateCoinsTbl(userId, userType);
+      
     }
+
+    await updateCoinsTbl(userId, userType);
 
     return SendResponse(res, "success", "", { updateCoins: updateCoins });
   } catch (error) {

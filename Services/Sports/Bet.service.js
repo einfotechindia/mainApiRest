@@ -214,12 +214,15 @@ const deconstructMarketData = async (data, reqData, settingData) => {
   let status = false;
   let sendMsg = ""
 
+
+
   data.forEach((element) => {
     if (element.selectionId == reqData.selectionId) {
       let odds = element.ex;
       let compareData = [];
       let lgaai = 0;
       let khaai = 0;
+
       if (reqData.type == "K" || reqData.type == "k") {
         compareData = odds.availableToLay;
         finalOdds = compareData[0];
@@ -237,19 +240,19 @@ const deconstructMarketData = async (data, reqData, settingData) => {
 
       finalReturnData.team_name = element.selectionName;
       finalReturnData.selectionid = element.selectionId;
+      
+
 
       if (process.env.IS_ODDS_CHECK_EXACT && process.env.IS_ODDS_CHECK_EXACT == "false") {
 
-        _d(type, odds)
-        
-            if (type == "K" && currentKhaai < odds) {
-                odds = currentKhaai
-            }
-          
-            if (type == "L" && currentLaggai > odds) {
-                odds = currentLaggai
-            }
+        if (reqData.type == "K" && finalOdds.price < reqData.odds) {
+          reqData.odds = finalOdds.price
+        }
+        if (reqData.type == "L" && finalOdds.price > reqData.odds) {
+          reqData.odds = finalOdds.price
+        }
       }
+
       
   
       let maxBetfairOddsCheck = settingData.maxBetfairOddsCheck ? Number(settingData.maxBetfairOddsCheck) : 15
@@ -392,9 +395,6 @@ const checkLiveMatchOdds = async (reqData, oddsRange = 0 , isCombinedNew = false
     finalMarketData = marketListObj[reqData.betfairMarketId]
    }
   
-  
-  
-  
   let fetchFromRedis = false
   if (settingData.isBookmakerRedis && (betFor === "odds" || betFor == "toss" || betFor === "fancy")) {
     fetchFromRedis = true
@@ -424,13 +424,41 @@ const checkLiveMatchOdds = async (reqData, oddsRange = 0 , isCombinedNew = false
     if (!Number.isNaN(override) && override >= 0) betDelayTime = override;
   }
 
-  if (isBetfairFlag && finalMarketData && finalMarketData.betDelay && finalMarketData.betDelay != 0) {
-    betDelayTime = finalMarketData.betDelay
-  }
 
-  if (betDelayTime && betDelayTime != 0) {
-    await sleep(betDelayTime * 1000);
-  }
+let compareBetDelay = 0;
+
+const betDelayMap = {
+  fancy: "fancyBetDelay",
+  odds: "bookmakerBetDelay",
+};
+
+const sportDelayMap = {
+  2: "tennisBetDelay",
+  1: "soccerBetDelay",
+  7: "soccerBetDelay",
+  4339: "soccerBetDelay",
+};
+
+if (isBetfairFlag && finalMarketData?.betDelay) {
+  betDelayTime = Number(finalMarketData.betDelay);
+  compareBetDelay = Number(userSportsSetting?.betfairBetDelay) || 0;
+}
+
+const delayField = betDelayMap[betFor] || sportDelayMap[matchData.sportId];
+
+if (delayField) {
+  compareBetDelay = Number(userSportsSetting?.[delayField]) || 0;
+}
+
+betDelayTime = Math.max(
+  Number(betDelayTime) || 0,
+  compareBetDelay
+);
+
+
+if (betDelayTime > 0) {
+  await sleep(betDelayTime * 1000);
+}
   
 
 
@@ -446,7 +474,6 @@ if (isBetfairFlag && finalMarketData && !finalMarketData.playStatus  && playStat
 
   getTimeDifference?.(t0, "axios start");
   let oddsData = {}
-
   if (!fetchFromRedis) {
     const axiosPromise = axios
       .get(oddsUrl, { timeout: 3000 })
@@ -640,12 +667,12 @@ if (isBetfairFlag && finalMarketData && !finalMarketData.playStatus  && playStat
     );
   }
 
-   if (betFor == "fancy" && !isFancy) {
-    return returnResponse(
-      "error",
-      "Fancy bet inactive right now Please contact your upperline"
-    );
-  }
+  //  if (betFor == "fancy" && !isFancy) {
+  //   return returnResponse(
+  //     "error",
+  //     "Fancy bet inactive right now Please contact your upperline"
+  //   );
+  // }
 
 
   if (betFor === "odds" || betFor == "toss") {
@@ -671,7 +698,9 @@ if (isBetfairFlag && finalMarketData && !finalMarketData.playStatus  && playStat
         currentKhaai != 0
       ) {
         currentKhaai = currentLaggai + matchData.bookmakerRange / 100;
+        sendOddsData[selectionId + ""].khaai = currentKhaai;
       }
+
 
 
 
@@ -682,7 +711,7 @@ if (isBetfairFlag && finalMarketData && !finalMarketData.playStatus  && playStat
       
         if (type == "L" && currentLaggai > odds) {
              odds = currentLaggai
-        }
+        } 
       } else {
         if (type == "L" && odds + oddsRange < currentLaggai) {
           return returnResponse("error", "odds Expire");
@@ -704,7 +733,7 @@ if (isBetfairFlag && finalMarketData && !finalMarketData.playStatus  && playStat
 
       if (type == "L") {
         if (
-          currentLaggai != odds ||
+          Number(currentLaggai).toFixed(2) != Number(odds).toFixed(2) ||
           currentLaggai < 0 ||
           currentLaggai == 0 ||
           odds < 0 ||
@@ -724,7 +753,7 @@ if (isBetfairFlag && finalMarketData && !finalMarketData.playStatus  && playStat
 
       if (type == "K" || type == "k") {
         if (
-          currentKhaai != odds ||
+          Number(currentKhaai).toFixed(2) != Number(odds).toFixed(2) ||
           currentKhaai < 0 ||
           currentKhaai == 0 ||
           odds < 0 ||
@@ -742,10 +771,10 @@ if (isBetfairFlag && finalMarketData && !finalMarketData.playStatus  && playStat
       }
 
 
-    let userSettingBookmakerMaxAmount = userSportsSetting?.bookmakerMaxAmount ?? 0
-    if (userSettingBookmakerMaxAmount && userSettingBookmakerMaxAmount != 0) {
-      oddsMaxAmount = Math.min(Number(userSettingBookmakerMaxAmount), oddsMaxAmount)
-    }
+          let userSettingBookmakerMaxAmount = userSportsSetting?.bookmakerMaxAmount ?? 0
+          if (userSettingBookmakerMaxAmount && userSettingBookmakerMaxAmount != 0) {
+            oddsMaxAmount = Math.min(Number(userSettingBookmakerMaxAmount), oddsMaxAmount)
+          }
 
       
       
@@ -776,8 +805,6 @@ if (isBetfairFlag && finalMarketData && !finalMarketData.playStatus  && playStat
       }
       
     }
-
-
    if (Number(betAmount) > Number(oddsMaxAmount)) {
   status = "error";
   message = `Maximum Odds Amount Is Acceptable Is ${oddsMaxAmount}`;
@@ -827,9 +854,6 @@ if (Number(betAmount) < Number(oddsMinAmount)) {
     ) {
       sessionMaxAmount = Math.round(finalSessionData.max);
     }
-
-
-
 
     let fancyStatus = true
     if (fancyManager && fancyManager.length > 0) {
@@ -950,10 +974,11 @@ if (Number(betAmount) < Number(oddsMinAmount)) {
     }
 
     oddsData = oddsData[0];
+
+
     if (oddsData.marketId) {
       betfairMarketId = oddsData.marketId
     }
-
 
     if (oddsData.status != "OPEN") {
       return returnResponse("error", "market Is Not Open");
@@ -966,15 +991,13 @@ if (Number(betAmount) < Number(oddsMinAmount)) {
     }
 
     let runners = oddsData.runners;
-
     let finalData = await deconstructMarketData(runners, reqData, settingData);
-
-
+    let isOpenBets = settingData.isOpenBets ? settingData.isOpenBets : false
+     if (reqData.isOpenBet || matchData.sportId != 4) {
+       isOpenBets = false
+     }
+    
     if (!finalData.status) {
-      let isOpenBets = settingData.isOpenBets ? settingData.isOpenBets : false
-      if (reqData.isOpenBet || matchData.sportId != 4) {
-        isOpenBets = false
-      }
       if (betFor == "matchOdds" && isOpenBets) {
         let returnOpenBets = await saveOpenBets(reqData, matchData)
         if (returnOpenBets.status != "success") {
@@ -987,8 +1010,24 @@ if (Number(betAmount) < Number(oddsMinAmount)) {
       }
     }
 
+
     let odds = finalData.data;
     sendOddsData = odds;
+
+    if(reqData.isOpenBet && matchData.sportId == 4 && reqData.openBetId) {
+      let previousOpenBetData = await OpenBestModel.findOne({ marketId: matchData.marketId, userId: userId, _id: new ObjectId(reqData.openBetId) }).lean()
+      if(!previousOpenBetData) {
+        return returnResponse("error", "open bet not found");
+      }
+      if(previousOpenBetData) {
+        if(previousOpenBetData.type == "L") {
+          sendOddsData.lgaai = Number(previousOpenBetData.odds) - 1 
+        } else if(previousOpenBetData.type == "K") {
+          sendOddsData.khaai = Number(previousOpenBetData.odds) - 1 
+        }
+      }
+    }
+
 
     if (sendOddsData.lgaai < 0 || sendOddsData.khaai < 0) {
       return returnResponse("error", "odds Expire");
@@ -1198,7 +1237,8 @@ if (Number(betAmount) < Number(oddsMinAmount)) {
     matchData: matchData,
     liveOdds: sendOddsData,
     settingData: settingData ? settingData : [],
-    betfairMarketList: betfairMarketList ? betfairMarketList : []
+    betfairMarketList: betfairMarketList ? betfairMarketList : [],
+    userSportsSetting : userSportsSetting ? userSportsSetting : {}
   };
 
   return returnResponse(status, message, returnData);
@@ -1594,6 +1634,12 @@ const saveSportsList = async () => {
             bookMakerBetDelay: 0,
             matchOddsBetDelay: 0,
             tossBetDelay: 0,
+            bookmakerBetDelay: siteSetting.bookmakerBetDelay ? siteSetting.bookmakerBetDelay : 0,
+            fancyBetDelay: siteSetting.fancyBetDelay ? siteSetting.fancyBetDelay : 0,
+            matchOddsBetDelay: siteSetting.matchOddsBetDelay ? siteSetting.matchOddsBetDelay : 0,
+            footballBetDelay: siteSetting.footballBetDelay ? siteSetting.footballBetDelay : 0,
+            tennisBetDelay: siteSetting.tennisBetDelay ? siteSetting.tennisBetDelay : 0,
+            fancyBetDelay: siteSetting.fancyBetDelay ? siteSetting.fancyBetDelay : 0,
           },
         };
 
@@ -2255,7 +2301,14 @@ let saveSportsData = async (sportData, settingData) => {
             lineMarketfancyBetDelay: settingData.matchOddsBetDelay
               ? settingData.matchOddsBetDelay
               : 0,
+            bookmakerBetDelay: siteSetting?.bookmakerBetDelay ? siteSetting?.bookmakerBetDelay : 0,
+            fancyBetDelay: siteSetting?.fancyBetDelay ? siteSetting?.fancyBetDelay : 0,
+            matchOddsBetDelay: siteSetting?.matchOddsBetDelay ? siteSetting?.matchOddsBetDelay : 0,
+            footballBetDelay: siteSetting?.footballBetDelay ? siteSetting?.footballBetDelay : 0,
+            tennisBetDelay: siteSetting?.tennisBetDelay ? siteSetting?.tennisBetDelay : 0,
+            fancyBetDelay: siteSetting?.fancyBetDelay ? siteSetting?.fancyBetDelay : 0,
           },
+
           tossRate: settingData.tossRate ? Number(settingData.tossRate) : 0,
           isOwnSocket: settingData.isOwnSocket ? settingData.isOwnSocket : false,
           maxProfitBookmaker: maxProfitBookmaker,

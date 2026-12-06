@@ -48,6 +48,7 @@ const MAX_PROFIT_LOSS_FIELDS = [
   "tennisMaximunProfitLoss",
   "soccerMaximunProfitLoss",
   "racingMaximunProfitLoss",
+  "casinoMaximunProfitLoss",
 ];
 
 // seconds for which the bet api is held

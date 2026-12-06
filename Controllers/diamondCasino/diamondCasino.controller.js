@@ -201,10 +201,8 @@ const casinoBetPlace = async (req, res) => {
   casinoData = casinoData.data;
   const betAmount = bodyData.amount;
   let casinoType = bodyData.casinoType;
-  let betDelay = casinoData?.betDelay ? casinoData?.betDelay : 0 
-  if (betDelay && betDelay != 0) {
-    await sleep(betDelay * 1000);
-  }
+
+
    
   if (
     Array.isArray(sportsSetting?.diamondCasinoBlock) &&
@@ -224,6 +222,23 @@ const casinoBetPlace = async (req, res) => {
       );
     }
   }
+
+
+  const maxAmount = sportsSetting.casinoMaxAmount ? sportsSetting.casinoMaxAmount : casinoData.maxStake
+  if (bodyData.amount > maxAmount) {
+      return SendResponse(
+        res,
+        "error",
+        `amount can not be greater than casino Max Amount ${maxAmount}`
+      );
+  }
+  
+
+  let betDelay = casinoData?.betDelay ? casinoData?.betDelay : 0 
+  if (betDelay && betDelay != 0) {
+    await sleep(betDelay * 1000);
+  }
+
 
 
   let betFor = "odds";
@@ -254,16 +269,15 @@ const casinoBetPlace = async (req, res) => {
 
     if (casinoAPIData.data && !isVirtual) {
       let casinoLiveData = casinoAPIData.data;
-      // custom odds saved for this casino (panel > Odds Setting) replace the provider's back rates before the check,
-      // so the bet is accepted and saved at the rate the player was shown
-      // only for casinos marked as fixed-odds (customOddsAllowed); where the rates move the provider's rate always stands
+
       if (casinoData.customOddsAllowed === true && casinoLiveData.data && casinoLiveData.data.data) {
         require("../../Helpers/CasinoCustomOdds").applyCustomOdds(casinoLiveData.data.data, casinoData.selectionIdArray, casinoData.shortName, casinoData.setting ? casinoData.setting.oddsDifference : 0);
       }
       checkOddsCasinoData = await DiamondCasinoService.checkCasinoOdds(
         casinoLiveData,
         bodyData,
-        casinoData
+        casinoData,
+        sportsSetting
       );
       if (checkOddsCasinoData.status == "error") {
         return SendResponse(
@@ -410,6 +424,7 @@ const casinoBetPlace = async (req, res) => {
     }
 
     var clientIp = requestIp.getClientIp(req);
+
     let insertBet = {
       userId: userId,
       userInfo: { username: clientData.username, name: clientData.name },

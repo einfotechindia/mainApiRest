@@ -1001,15 +1001,15 @@ module.exports = {
         ? bodyData.transactionPassword
         : "";
 
-      if (bodyData.password) {
-        let checkPassword = await checkUserPassword(
-          parentData.userId,
-          bodyData.password
-        );
-        if (!checkPassword) {
-          return SendResponse(res, "error", "password is incorrect");
-        }
-      }
+      // if (bodyData.password) {
+      //   let checkPassword = await checkUserPassword(
+      //     parentData.userId,
+      //     bodyData.password
+      //   );
+      //   if (!checkPassword) {
+      //     return SendResponse(res, "error", "password is incorrect");
+      //   }
+      // }
 
       const updateData = await UpdateUserCoins(
         coins,

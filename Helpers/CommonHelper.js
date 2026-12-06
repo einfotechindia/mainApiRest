@@ -614,12 +614,13 @@ const getClientShareArray = (shareData, type, userData) => {
   };
 };
 
+
 const fancyCommissionHelper = (
   profitLoss,
   sessionTurnOver,
   matchShareArray,
-  directShareData
-
+  directShareData,
+  commissionCut
 ) => {
   let returnData = {
     clientComm: 0,
@@ -633,10 +634,11 @@ const fancyCommissionHelper = (
     ownerComm: 0,
   };
 
-
+  if(commissionCut && commissionCut > 0){
+    sessionTurnOver = (sessionTurnOver * commissionCut);
+    profitLoss = (profitLoss * commissionCut);
+  }
   
-
-
   if (matchShareArray.clientCommissionType == "BetByBet") {
     returnData.clientComm = Math.round(
       (sessionTurnOver * matchShareArray.clientSessionCommission) / 100
@@ -790,13 +792,26 @@ const fancyCommissionHelper = (
             sessionTurnOver = profitLoss < 0 ? Math.abs(profitLoss) : 0 
           }
           returnData[`${element.creatorUserType}LedgerSessionComm`] =
-            ((Math.abs(sessionTurnOver) * element[`${element.creatorUserType}LedgerSessionComm`]))/100
+            ((Math.abs(sessionTurnOver) * element[`${element.creatorUserType}LedgerSessionComm`])) / 100
           returnData[`${element.creatorUserType}ProfitLossSessionComm`] =
             ((Math.abs(sessionTurnOver) * element[`${element.creatorUserType}ProfitLossSessionComm`])) / 100
           
         }
     }
   
+  
+  // if (commissionCut && commissionCut > 0) {
+  //   const updatedReturnData = Object.fromEntries(
+  //     Object.entries(returnData).map(([key, value]) => [
+  //       key,
+  //       Number(value) * commissionCut
+  //     ])
+  //   );
+  //   returnData = updatedReturnData
+  // }
+
+ 
+
   return returnData;
 };
 
@@ -806,7 +821,6 @@ const betfairFancyCommissionHelper = (
   sessionTurnOver,
   matchShareArray,
   directShareData
-
 ) => {
   let returnData = {
     clientComm: 0,

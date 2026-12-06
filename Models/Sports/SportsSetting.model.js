@@ -167,6 +167,11 @@ const SportsSettingSchema = new mongoose.Schema(
       type: Number,
       default: 100000,
     },
+    casinoMaximunProfitLoss: {
+      type: Number,
+      default: 100000,
+    },
+
     casinoSetting: {},
     creatorId: {
       type: mongoose.Schema.Types.ObjectId,

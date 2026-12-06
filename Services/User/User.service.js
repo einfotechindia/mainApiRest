@@ -1978,14 +1978,13 @@ async function UserLogin(req, res) {
     const clientIp = requestIp.getClientIp(req) || "";
     const loginRateKey = `login:attempts:${clientIp}`;
 
-    // if (siteSetting.IS_REDIS) {
-    //   try {
-    //     const attempts = await client.get(loginRateKey);
-    //     if (attempts && Number(attempts) >= 10) {
-    //       return SendResponse(res, "error", msg("auth.tooManyLoginAttempts", { minutes: 15 }));
-    //     }
-    //   } catch (_) {}
-    // }
+      // try {
+      //   const attempts = await client.get(loginRateKey);
+      //   if (attempts && Number(attempts) >= 10) {
+      //     return SendResponse(res, "error", msg("auth.tooManyLoginAttempts", { minutes: 15 }));
+      //   }
+      // } catch (_) {}
+    
 
     // ============================================================
     // 4. DOMAIN EXTRACTION
@@ -2144,6 +2143,13 @@ async function UserLogin(req, res) {
     // ============================================================
     // 11. RETURN DATA
     // ============================================================
+
+   
+
+    betChipsModal = user.betChipsData || betChipsData || [];
+
+
+
     const ReturnDetails = {
       username: user.username,
       balance: user.coins,
@@ -2162,7 +2168,7 @@ async function UserLogin(req, res) {
       intCasinoStatus: user.intCasinoStatus,
       intCasinoMultiply: user.intCasinoMultiply,
       parentId: user.creatorId,
-      betChipsModal: user.betChipsModal,
+      betChipsModal: betChipsModal ,
       updatedAt: user.updatedAt,
       isOneClickBet: user.isOneClickBet,
       referralCode: user.referral,
@@ -2172,7 +2178,7 @@ async function UserLogin(req, res) {
     };
 
     if (user.userType === "client") {
-      ReturnDetails.betChipsData = user.betChipsData;
+      ReturnDetails.betChipsData = betChipsModal;
       ReturnDetails.rateReffrence = user.rateReffrence;
       ReturnDetails.isDemoClient = isDemoClient;
     }

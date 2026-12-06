@@ -86,9 +86,9 @@ const oddBetPlaced = async (req, res) => {
       15
     );
 
-    if (lockAcquired !== "OK") {
-      return SendResponse(res, "error", msg("bet.betProcessing"));
-    }
+    // if (lockAcquired !== "OK") {
+    //   return SendResponse(res, "error", msg("bet.betProcessing"));
+    // }
     // ==========================================
     const JoiSchema = Joi.object({
       marketId: Joi.string().trim().required(),
@@ -130,17 +130,6 @@ const oddBetPlaced = async (req, res) => {
 
     let userRate = userRateRedis ? userRateRedis : 0;
 
-    if (bodyData.isOpenBet && bodyData.isOpenBet === true) {
-      const betTransactionAmount = await OpenBetsModel.findOne({
-        _id: new ObjectId(bodyData.openBetId),
-        userId: new ObjectId(userId),
-      });
-      if (!betTransactionAmount) {
-        return SendResponse(res, "error", msg("bet.openBetNotFound"));
-      }
-    }
-
-
 
     bodyData.userId = new ObjectId(loggedUserData.userId);
     const checkOdds = await BetService.checkLiveMatchOdds(bodyData, userRate);
@@ -154,11 +143,13 @@ const oddBetPlaced = async (req, res) => {
        return SendResponse(res, "success", "open bet success", {isOpenBets:true});
     }
 
+
     const liveOdds = checkOdds.data.liveOdds;
     const selectionId = bodyData.selectionId;
     const matchData = checkOdds.data.matchData;
     const matchName = matchData.matchName;
     let settingData = checkOdds?.data?.settingData
+    const userSportsSetting = checkOdds.data.userSportsSetting ? checkOdds.data.userSportsSetting : {}
     let betfairMarketList = checkOdds.data.betfairMarketList ? checkOdds.data.betfairMarketList : []
     
     let checkUserData = await BetService.checkUserData(userId, bodyData);
@@ -172,7 +163,6 @@ const oddBetPlaced = async (req, res) => {
 
 
     
-
     let oldMatchBet = {};
     let checkPlayData = {};
     let shareData = {};
@@ -423,9 +413,23 @@ const oddBetPlaced = async (req, res) => {
     }
 
     let maximumProfitAllowed = matchData.maxProfitBookmaker ? matchData.maxProfitBookmaker : 0;
-    if (oddsType == "odds") {
+
+    if (oddsType == "bookmaker" || oddsType == "odds") {
         maximumProfitAllowed = matchData.maxProfitBookmaker ? matchData.maxProfitBookmaker : 0;
     }
+
+
+
+    let configMaximumProfitLoss = userSportsSetting?.bookmakerMaximunProfitLoss ? userSportsSetting?.bookmakerMaximunProfitLoss : 0
+
+     if (oddsType == "odds") {
+        maximumProfitAllowed = userSportsSetting.betfairMaximunProfitLoss ? userSportsSetting.betfairMaximunProfitLoss : 0;
+    }
+
+    if (configMaximumProfitLoss && configMaximumProfitLoss != 0) {
+       maximumProfitAllowed = Math.min(maximumProfitAllowed , configMaximumProfitLoss)
+    }
+    
 
     if (maximumProfitAllowed > 0 && newPosMaxAmount > maximumProfitAllowed) {
       return SendResponse(res, "error", msg("bet.maximumProfitExceeded" , { market: oddsType , maxProfit: maximumProfitAllowed  , amount: newPosMinAmount }));
@@ -722,9 +726,9 @@ const sessionBetPlaced = async (req, res) => {
     15
   );
 
-  if (lockAcquired !== "OK") {
-    return SendResponse(res, "error", msg("bet.betProcessing"));
-  }
+  // if (lockAcquired !== "OK") {
+  //   return SendResponse(res, "error", msg("bet.betProcessing"));
+  // }
   // ==========================================
   // REST OF YOUR BET CODE
   // ========================================== 
@@ -765,6 +769,8 @@ const sessionBetPlaced = async (req, res) => {
     const matchData = checkOdds.data.matchData;
     const odds = bodyData.odds;
     const amount = bodyData.amount;
+
+    const userSportsSetting = checkOdds.data.userSportsSetting ? checkOdds.data.userSportsSetting : {}
 
     bodyData.run = type == "Y" ? (sessionData.runsYes ? sessionData.runsYes : bodyData.run) : (sessionData.runsNo ? sessionData.runsNo : bodyData.run);
 
@@ -960,7 +966,14 @@ const sessionBetPlaced = async (req, res) => {
 
 
     let maximumProfitAllowed = matchData.maxProfitFancy ? matchData.maxProfitFancy : 0;
+    let configMaximumProfitLoss = userSportsSetting?.fancyMaximunProfitLoss ? userSportsSetting?.fancyMaximunProfitLoss : 0
     
+    if (configMaximumProfitLoss && configMaximumProfitLoss != 0) {
+       maximumProfitAllowed = Math.min(maximumProfitAllowed , configMaximumProfitLoss)
+    }
+
+
+
     if (maximumProfitAllowed > 0 && maximumProfitPosition > maximumProfitAllowed) {
       return SendResponse(res, "error", msg("bet.maximumProfitExceeded" , { market: "fancy" , maxProfit: maximumProfitAllowed  , amount: newPositionAmount }));
     }
@@ -2461,9 +2474,9 @@ const meterKhadoOddEvenCricketCassinoBetPlace = async (req, res) => {
       15
     );
 
-    if (lockAcquired !== "OK") {
-      return SendResponse(res, "error", msg("bet.betProcessing"));
-    }
+    // if (lockAcquired !== "OK") {
+    //   return SendResponse(res, "error", msg("bet.betProcessing"));
+    // }
     // ==========================================
     if (userType !== "client") {
       return SendResponse(res, "error", msg("bet.onlyClientAllowed"));
@@ -2927,9 +2940,9 @@ const combinedBetPlaceOdds = async (req, res) => {
       15
     );
 
-    if (lockAcquired !== "OK") {
-      return SendResponse(res, "error", msg("bet.betProcessing"));
-    }
+    // if (lockAcquired !== "OK") {
+    //   return SendResponse(res, "error", msg("bet.betProcessing"));
+    // }
     // ==========================================
 
     const marketId = bodyData.marketId.trim();

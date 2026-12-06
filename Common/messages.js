@@ -1,43 +1,17 @@
-/**
- * PROJECT-WISE MESSAGES
- *
- * Structure:
- *   "category.key": {
- *     "default": "Default message for all projects",
- *     "projectName": "Override for specific project"
- *   }
- *
- * Rules:
- *   - "default" key MANDATORY hai har message mein
- *   - Project-specific key sirf tab likho jab message alag ho
- *   - Agar project key nahi mili → default use hoga
- *   - Placeholders: {amount}, {username} etc. — dynamically replace hote hain
- *
- * Usage:
- *   const { msg } = require("../Helpers/MessageHelper");
- *   msg("bet.success")                          → project ke hisaab se message
- *   msg("bet.fastBet", { timer: 3 })            → placeholder replace
- *   msg("transaction.insufficientCoins")         → default if project key missing
- */
-
-
 
 /*
 bpexch,
 diamond,
+adani,
 default
  */
 
-
 module.exports = {
-
-  // ============================================================
-  // AUTH / LOGIN
-  // ============================================================
   "auth.invalidCredentials": {
     default: "Invalid username or password",
     bpexch: "Username/Password Incorrect.",
     diamond: "User not exist.",
+    adani: "Invalid Login id or password",
   },
   "auth.accountLocked": {
     default: "Your account is locked. Please contact your agent",
@@ -45,10 +19,11 @@ module.exports = {
   },
   "auth.accountInactive": {
     default: "Your account is inactive. Please contact your agent",
-   bpexch: "Acount Inactive",
+    bpexch: "Acount Inactive",
   },
   "auth.sessionExpired": {
     default: "Session expired. Please login again",
+    adani: "Session expired. Please login again",
   },
   "auth.unauthorizedAccess": {
     default: "Unauthorized access",
@@ -350,6 +325,9 @@ module.exports = {
   "diamond.betfairCrickRemark": {
     default: "betfairCasino - {roundId} - {casinoType} / -({date})",
   },
+   "diamond.matkaCricRemarkResult": {
+    default: "betfairCasino - {roundId} - {casinoType} / -({date})",
+  },
 
   // ============================================================
   // STATEMENT REMARKS
@@ -378,9 +356,11 @@ module.exports = {
   // ============================================================
   "crick.depositRemark": {
     default: "{userRemark}[Deposit To {username} by {creatorUsername} of {amount}- ({dateTime})]",
+    adani: "{creatorUsername} Deposit in {username} - done By {parentUsername} - ({dateTime})",
   },
   "crick.withdrawRemark": {
     default: "{userRemark}[Withdraw From {username} by {creatorUsername} of {amount} - ({dateTime})]",
+    adani: "{creatorUsername} Withdraw from {username} - done By {parentUsername} - ({dateTime})",
   },
   "crick.decisionRemark": {
     default: "Result for {matchName} - {selectionName}",
@@ -391,8 +371,11 @@ module.exports = {
   // ============================================================
   "depositWithdraw.depositTo": {
     default: "deposit to {username}",
+    adani: "{creatorUsername} Deposit in {username} - done By {parentUsername}",
   },
+
   "depositWithdraw.withdrawFrom": {
     default: "withdraw from {username}",
+    adani: "{creatorUsername} Withdraw from {username} - done By {parentUsername}",
   },
 };

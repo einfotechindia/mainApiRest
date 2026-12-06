@@ -1,7 +1,7 @@
 // Custom odds (panel > Odds Setting): the provider's back rate of a selection is replaced by the saved one.
 // 1. unit checks of the replacement on the three feed shapes
-// 2. every rule-file casino with a live feed: all its feed selections get a custom rate (provider + 0.37);
-//    a bet at the custom rate must be accepted and saved at it, a bet at the provider's rate must be refused.
+// 2. every rule-file casino with a live feed: all its feed selections get a custom rate (below the provider);
+//    a bet at the custom rate (below the provider) must be accepted and saved at it, a bet at the provider's rate must be refused.
 // Read-only: nothing is saved, no bet is placed.   node test/casino/customOdds.test.js [casinoType ...]
 process.chdir(require("path").join(__dirname, "../.."));
 require("dotenv").config();
@@ -17,11 +17,11 @@ const clone = (value) => JSON.parse(JSON.stringify(value));
 let failed = 0;
 const check = (name, ok, extra = "") => { if (!ok) failed++; console.log(ok ? "OK    " : "WRONG ", name, ok ? "" : extra); };
 
-// every selection of the feed gets provider + 0.37
+// every selection of the feed gets an own rate below the provider: 1 + (rate - 1) x 0.9 (a rate above the provider is not used)
 const overridesFor = (feed) => {
   const custom = {};
   for (const selection of feedSelections(feed)) {
-    if (Number(selection.rate) > 0) custom[selection.key] = Math.round((Number(selection.rate) + 0.37) * 100) / 100;
+    if (Number(selection.rate) > 1.02) custom[selection.key] = Math.round((1 + (Number(selection.rate) - 1) * 0.9) * 100) / 100;
   }
   return custom;
 };
@@ -29,21 +29,22 @@ const overridesFor = (feed) => {
 (async () => {
   // ── 1. unit ──
   const older = { t1: [{ mid: "1" }], t2: [{ sid: "1", nat: "A", rate: "1.98", gstatus: "1" }, { sid: "2", nat: "B", b1: 2.5, l1: 2.7 }, { sid: "3", nat: "C", rate: "0" }] };
-  applyCustomOdds(older, { 1: "2.2", 2: 3, 3: "5", 9: "4" });
-  check("older feed: rate replaced, type kept (text stays text)", older.t2[0].rate === "2.2");
-  check("older feed: b1 replaced, lay untouched", older.t2[1].b1 === 3 && older.t2[1].l1 === 2.7);
+  applyCustomOdds(older, { 1: "1.9", 2: 2.3, 3: "5", 9: "4" });
+  check("older feed: rate replaced, type kept (text stays text)", older.t2[0].rate === "1.9");
+  check("older feed: b1 replaced, lay untouched", older.t2[1].b1 === 2.3 && older.t2[1].l1 === 2.7);
   check("a closed selection (rate 0) stays closed", older.t2[2].rate === "0");
   const newer = { mid: 5, sub: [{ sid: 1, nat: "P", b: 1.98, l: 2.02 }, { sid: 4, nat: "HL", b: 0, odds: [{ sid: 1, nat: "High", b: 2 }, { sid: 2, nat: "Low", b: 2 }] }] };
-  applyCustomOdds(newer, { 1: "1.9", "4-2": "2.3" });
+  applyCustomOdds(newer, { 1: "1.9", "4-2": "1.8" });
   check("newer feed: b replaced, lay untouched", newer.sub[0].b === 1.9 && newer.sub[0].l === 2.02);
-  check("nested odds list: only the named entry changes", newer.sub[1].odds[0].b === 2 && newer.sub[1].odds[1].b === 2.3);
+  check("nested odds list: only the named entry changes", newer.sub[1].odds[0].b === 2 && newer.sub[1].odds[1].b === 1.8);
   const threeHands = { t1: [{}], t2: [{ nation: "Winner", tsection: "11", trate: "2.94", lsection: "21", lrate: "2.94", dsectionid: "31", drate: "2.94" }] };
-  applyCustomOdds(threeHands, { 21: "3.1" });
-  check("three hands in one row (teen9): only that hand changes", threeHands.t2[0].lrate === "3.1" && threeHands.t2[0].trate === "2.94" && threeHands.t2[0].drate === "2.94");
+  applyCustomOdds(threeHands, { 21: "2.7" });
+  check("three hands in one row (teen9): only that hand changes", threeHands.t2[0].lrate === "2.7" && threeHands.t2[0].trate === "2.94" && threeHands.t2[0].drate === "2.94");
   const markets = { t1: [{}], t2: [{ mname: "Bookmaker", section: [{ sid: 1, nat: "IND", odds: [{ otype: "back", odds: 1.95 }, { otype: "lay", odds: 2 }] }, { sid: 2, nat: "AUS", odds: [{ otype: "back", odds: 1.9 }] }] }] };
   applyCustomOdds(markets, { 1: "1.8" });
   check("markets with sections (superover2 / 3): back changes, lay and the other team do not", markets.t2[0].section[0].odds[0].odds === 1.8 && markets.t2[0].section[0].odds[1].odds === 2 && markets.t2[0].section[1].odds[0].odds === 1.9);
-  check("both rate and b1 on one selection follow the setting", (() => { const both = { t2: [{ sid: "5", rate: "2", b1: "2" }] }; applyCustomOdds(both, { 5: "2.4" }); return both.t2[0].rate === "2.4" && both.t2[0].b1 === "2.4"; })());
+  check("both rate and b1 on one selection follow the setting", (() => { const both = { t2: [{ sid: "5", rate: "2", b1: "2" }] }; applyCustomOdds(both, { 5: "1.8" }); return both.t2[0].rate === "1.8" && both.t2[0].b1 === "1.8"; })());
+  check("a rate above the provider's is not used (the provider's rate stays)", (() => { const above = { sub: [{ sid: 1, b: 1.98 }, { sid: 2, b: 2 }] }; applyCustomOdds(above, { 1: "2.5", 2: "2" }); return above.sub[0].b === 1.98 && above.sub[1].b === 2; })());
   const roulette = { mid: 7, sub: [{ i: 12, n: "12", b: 36, s: 1 }, { i: 13, n: "13", b: 36, s: 1 }] };
   applyCustomOdds(roulette, { 12: "30" });
   check("roulette feed (id in i): replaced", roulette.sub[0].b === 30 && roulette.sub[1].b === 36);
