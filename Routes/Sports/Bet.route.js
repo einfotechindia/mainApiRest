@@ -2,10 +2,12 @@ const express = require("express");
 const { verifyToken , isOwnerAndStaff } = require("../../Middlewares/VerifyToken");
 const router = express.Router();
 const betController = require("../../Controllers/Bets/Bet.controller");
+const { openBetOnce } = require("../../Middlewares/OpenBetLock");
 
 
 // betPlaced Routes
-router.post("/oddBetPlaced", verifyToken, betController.oddBetPlaced);
+// openBetOnce: an open bet (isOpenBet + openBetId) is placed by one request at a time (frontend / open bet cron)
+router.post("/oddBetPlaced", verifyToken, openBetOnce, betController.oddBetPlaced);
 router.post("/sessionBetPlaced", verifyToken, betController.sessionBetPlaced);
 router.post("/meterKhadoOddEvenCricketCassinoBetPlace", verifyToken, betController.meterKhadoOddEvenCricketCassinoBetPlace);
 router.post("/combinedBetPlaceOdds", verifyToken, betController.combinedBetPlaceOdds);

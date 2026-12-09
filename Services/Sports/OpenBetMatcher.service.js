@@ -12,7 +12,8 @@
 //      The live price is sent as odds; oddBetPlaced places the bet on the open bet's own odds.
 //
 // Placed twice? oddBetPlaced has no lock of its own (old code not changed), so:
-//   - one run at a time over all servers (redis lock), and one try at a time per open bet (redis lock)
+//   - one run at a time over all servers (redis lock), and one placement at a time per open bet: the same redis lock
+//     as the /oddBetPlaced route takes for the frontend (Middlewares/OpenBetLock.js); the open bet is checked after it
 //   - a client who is online: its frontend still places the bet; the server places it only when the odds have been
 //     good for ONLINE_GRACE_MS and the open bet is still there (frontend closed / stale online list)
 //   - a failed try waits RETRY_AFTER_MS before the next one (reason is logged)
@@ -25,10 +26,11 @@ const { client } = require("../../Helpers/RedisHelper");
 const { getSettingData } = require("../../Helpers/CommonHelper");
 const { getAllOnlineUsers } = require("../../socket.js");
 const BetController = require("../../Controllers/Bets/Bet.controller");
+// same lock as the /oddBetPlaced route (frontend), so an open bet is placed by only one of them
+const { takeOpenBetLock, releaseOpenBetLock } = require("../../Middlewares/OpenBetLock");
 
 const RUN_LOCK_KEY = "openBetMatcher:running";
-const RUN_LOCK_SECONDS = 30;
-const BET_LOCK_SECONDS = 30; // oddBetPlaced can wait for the bet delay (max 20s)
+const RUN_LOCK_SECONDS = 120; // a run waits for bet delays; the in-process guard in cron.js stops overlap anyway
 const ONLINE_GRACE_MS = 10000;
 const RETRY_AFTER_MS = 5000;
 const USERS_AT_ONCE = 10;
@@ -85,7 +87,6 @@ const loadOpenBets = async () => {
   return openBets;
 };
 
-const betLockKey = (openBetId) => `openBetMatcher:bet:${openBetId}`;
 const goodSinceKey = (openBetId) => `openBetMatcher:goodSince:${openBetId}`;
 const retryKey = (openBetId) => `openBetMatcher:retry:${openBetId}`;
 
@@ -178,10 +179,11 @@ const tryOpenBet = async (openBet, user, price, online) => {
     if (Date.now() - goodSince < ONLINE_GRACE_MS) return;
   }
 
-  const locked = await client.set(betLockKey(id), "1", "NX", "EX", BET_LOCK_SECONDS);
-  if (locked !== "OK") return;
+  // the frontend may be placing it right now: then skip; when the lock is ours, the frontend waits for us
+  const lockToken = await takeOpenBetLock(id);
+  if (!lockToken) return;
   try {
-    // the frontend (or another try) may have placed / cancelled it meanwhile
+    // checked only now that the lock is held: a placement that finished before removed the open bet
     const stillOpen = await OpenBetsModel.exists({ _id: new ObjectId(id), userId: new ObjectId(String(openBet.userId)) });
     if (!stillOpen) {
       await clearOpenBetsCache(); // the cached list is old
@@ -200,7 +202,7 @@ const tryOpenBet = async (openBet, user, price, online) => {
     log(`error placing ${id}:`, err?.message || err);
     await client.set(retryKey(id), "1", "PX", RETRY_AFTER_MS);
   } finally {
-    await client.del(betLockKey(id));
+    await releaseOpenBetLock(id, lockToken).catch(() => {});
   }
 };
 
@@ -212,7 +214,8 @@ const runUser = async (items, user, online) => {
 };
 
 const matchOpenBets = async () => {
-  const runLock = await client.set(RUN_LOCK_KEY, "1", "NX", "EX", RUN_LOCK_SECONDS);
+  const runToken = `${process.pid}-${Date.now()}`;
+  const runLock = await client.set(RUN_LOCK_KEY, runToken, "NX", "EX", RUN_LOCK_SECONDS);
   if (runLock !== "OK") return;
 
   try {
@@ -275,7 +278,8 @@ const matchOpenBets = async () => {
   } catch (err) {
     log("run error:", err?.message || err);
   } finally {
-    await client.del(RUN_LOCK_KEY);
+    // only our own run lock (it may have expired and been taken by another cron process)
+    if ((await client.get(RUN_LOCK_KEY).catch(() => null)) === runToken) await client.del(RUN_LOCK_KEY).catch(() => {});
   }
 };
 

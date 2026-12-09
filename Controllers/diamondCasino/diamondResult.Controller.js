@@ -515,11 +515,26 @@ const saveResultRedis = async (req, res) => {
   }
 };
 
+// one settlement at a time (cron, admin routes, every process): the lock is taken in one step (SET NX) and
+// expires by itself, so a killed process can not stop settlement for ever; only the run that took it removes it
+// (before, a run that found the lock busy still removed it in finally, letting a third run in)
+const BETS_RESULT_LOCK_KEY = `redisBetsResultOfClient`;
+const BETS_RESULT_LOCK_SECONDS = 10 * 60;
+
 const betsResultOfClient = async (req, res) => {
+  const lockToken = `${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  let lockOwned = false;
+  const releaseLock = async () => {
+    if (!lockOwned) return;
+    lockOwned = false;
+    if ((await client.get(BETS_RESULT_LOCK_KEY)) === lockToken) await client.del(BETS_RESULT_LOCK_KEY);
+  };
   try {
 
-    let resultExecute = await client.get(`redisBetsResultOfClient`);
-    if (resultExecute) {
+    const locked = await client.set(BETS_RESULT_LOCK_KEY, lockToken, "NX", "EX", BETS_RESULT_LOCK_SECONDS);
+    if (locked !== "OK") {
+      // a lock with no expiry was left by the old code: give it the expiry so it can not block for ever
+      if ((await client.ttl(BETS_RESULT_LOCK_KEY)) === -1) await client.expire(BETS_RESULT_LOCK_KEY, BETS_RESULT_LOCK_SECONDS);
       if (res) {
         return SendResponse(res, "success", msg("diamond.resultAlreadyGoing"));
       } else {
@@ -527,7 +542,7 @@ const betsResultOfClient = async (req, res) => {
         return false;
       }
     }
-    await client.set(`redisBetsResultOfClient`, true);
+    lockOwned = true;
 
     let insertCommPerBet = false;
     if (process.env.INSTANT_INSERT_DIAMOND_CASINO_COMM_PER_BET == "true") {
@@ -550,7 +565,7 @@ const betsResultOfClient = async (req, res) => {
     const betData = await casinoBetModel.find(where);
 
     if (!betData || betData.length === 0) {
-      await client.del(`redisBetsResultOfClient`);
+      await releaseLock();
       if (res) {
         return SendResponse(res, "success", msg("diamond.noBetsFound"));
       } else {
@@ -872,7 +887,7 @@ const betsResultOfClient = async (req, res) => {
       clientIdArray
     );
 
-    await client.del(`redisBetsResultOfClient`);
+    await releaseLock();
 
 
     emitToMultipleUsers(socketDecisionIdArray, "decisionResult")
@@ -890,12 +905,12 @@ const betsResultOfClient = async (req, res) => {
     }
   } catch (error) {
     _d("error", error);
-    await client.del(`redisBetsResultOfClient`);
+    await releaseLock();
     if (res) {
       return SendResponse(res, "error", "Internal Server Error", error);
     }
   } finally {
-    await client.del(`redisBetsResultOfClient`);
+    await releaseLock();
   }
 };
 
@@ -4917,14 +4932,8 @@ const saveResultRedisVirtual = async (req, res) => {
           throw new Error(`Invalid response for roundId: ${roundId}`);
         }
 
-        const result = resultData.data.data;
-        if (result.result) {
-          await saveVirtualCasinoResult(
-            roundId,
-            result
-          );
-          return { roundId, status: "fulfilled" };
-        }
+        // saveVirtualCasinoResult was called here, but that function does not exist (removed earlier),
+        // so every round with a result threw a ReferenceError; the call is removed, nothing is saved here
         return { roundId, status: "partiallyResulted" };
       } catch (err) {
         _d(`Error in roundId ${roundId}`, err.message);

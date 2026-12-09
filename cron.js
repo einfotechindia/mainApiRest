@@ -1,8 +1,6 @@
 var cron = require("node-cron");
 const db = require("./Models/Connection");
 const {
-  saveResult,
-  betsResultOfClient,
   saveResultRedis,
   saveAvaitorResults,
   generateDiamondLedger,
@@ -14,55 +12,71 @@ const {
   automaticBetfairDecision,
   fancyAutomaticDecision
 } = require("./Controllers/Bets/Decision.controller");
-
 const {
   distributeBonusToUpperline,
 } = require("./Controllers/Bets/Website.controller");
-
-
 const {
   throughFancyBookmakerBySocket,
 } = require("./Controllers/cron.controller");
-
 const { matchOpenBets } = require("./Services/Sports/OpenBetMatcher.service");
 
-const fs = require("fs");
 
 db.initialize();
 
-// open bets: placed by the server when the odds come (client logged out or not), see OpenBetMatcher.service
-let openBetMatcherRunning = false;
-cron.schedule("* * * * * *", async () => {
-  if (openBetMatcherRunning) return;
-  openBetMatcherRunning = true;
-  try {
-    await matchOpenBets();
-  } catch (error) {
-    console.error("Error in openBetMatcher cron:", error);
-  } finally {
-    openBetMatcherRunning = false;
-  }
-});
-const lockFilePath = "cron.lock";
+// ============================================================
+// ON / OFF of every job: change true / false here.
+// On the server it can also be set in .env without changing this file:
+//   CRON_<NAME>=true / false, NAME in capitals with _ (e.g. CRON_DIAMOND_LEDGER=true, CRON_OPEN_BET_MATCHER=false)
+// ============================================================
+const CRON_FLAGS = {
+  openBetMatcher: true,            // every second : open bets placed when the odds come
+  saveSportsList: true,            // every 5 min  : sports / match list
+  saveResultRedis: true,           // every 5 sec  : diamond casino results
+  saveResultRedisVirtual: true,    // every 60 sec : virtual casino results
+  diamondLedgerYesterday: true,    // 12:05 AM IST : diamond ledger of yesterday once more
+  diamondLedger: false,            // every minute : diamond ledger of today
+  saveBetfairCasinoResults: false, // every 5 sec  : betfair casino results
+  automaticBetfairDecision: false, // every 2 min  : betfair odds decision
+  fancyAutomaticDecision: false,   // every 2 min  : fancy decision
+  distributeBonusToUpperline: false, // 11:58 PM   : bonus to upperline
+  saveAvaitorResults: false,       // every 30 sec : aviator results
+  fancyBookmakerSocket: false,     // every 500 ms : bookmaker and fancy (keno) through socket
+};
 
-cron.schedule("*/10 * * * *", async () => {
-  if (fs.existsSync(lockFilePath)) {
-    console.log(
-      "Another instance is already running the cron job. Skipping..."
-    );
+const envName = (name) => `CRON_${name.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toUpperCase()}`;
+const isOn = (name) => {
+  const env = process.env[envName(name)];
+  if (env === "true") return true;
+  if (env === "false") return false;
+  return CRON_FLAGS[name] === true;
+};
+
+// ------------------------------------------------------------
+// helpers used by the jobs
+// ------------------------------------------------------------
+
+// saveSportsList: one at a time over every cron process / server (redis lock).
+// It used to be a "cron.lock" file: the file was committed in git, so on a server it was always there and the
+// job never ran; a crash in the middle also left the file behind for ever. The redis lock expires by itself.
+const { client: redisClient } = require("./Helpers/RedisHelper");
+const SPORTS_LIST_LOCK_KEY = "cron:saveSportsList:lock";
+const SPORTS_LIST_LOCK_SECONDS = 15 * 60;
+async function runSaveSportsList() {
+  const token = `${process.pid}-${Date.now()}`;
+  const locked = await redisClient.set(SPORTS_LIST_LOCK_KEY, token, "NX", "EX", SPORTS_LIST_LOCK_SECONDS);
+  if (locked !== "OK") {
+    console.log("[cron:saveSportsList] another instance is already running, skipping");
     return;
   }
   try {
-    fs.writeFileSync(lockFilePath, "locked");
     await saveSportsList();
-  } catch (error) {
-    console.error("Error in cron job:", error);
   } finally {
-    fs.unlinkSync(lockFilePath);
+    // only our own lock is removed (it may have expired and been taken by another run)
+    if ((await redisClient.get(SPORTS_LIST_LOCK_KEY)) === token) await redisClient.del(SPORTS_LIST_LOCK_KEY);
   }
-});
+}
 
-
+// diamond ledger: today's run (every minute) and yesterday's run never run together
 let isRunning = false;
 let pending = false;
 
@@ -95,7 +109,6 @@ async function runGenerateDiamondLedger(trigger = "cron") {
     }
   }
 }
-
 
 // once a day at 12:05 AM (IST) for yesterday's date: bets of 11:59 PM - 12:00 AM are settled after midnight,
 // the every-minute run already works on the new day, so yesterday's ledger is made once more
@@ -130,57 +143,70 @@ async function runYesterdayDiamondLedger() {
   }
 }
 
-cron.schedule("5 0 * * *", () => {
-  runYesterdayDiamondLedger(); // do NOT await inside schedule callback
-}, { timezone: "Asia/Kolkata" });
+// ------------------------------------------------------------
+// jobs
+//   schedule : node-cron expression (6 parts = with seconds)   or   every : milliseconds (setInterval)
+//   timezone : optional, for daily jobs
+// A job never runs twice at the same time: a tick that comes while its previous run is still going is skipped,
+// and the job runs once more right after that run finishes (however many ticks were skipped). Errors are logged.
+// ------------------------------------------------------------
+const JOBS = [
+  { name: "openBetMatcher", schedule: "* * * * * *", run: matchOpenBets },
+  { name: "saveSportsList", schedule: "*/5 * * * *", run: runSaveSportsList },
+  { name: "saveResultRedis", schedule: "*/5 * * * * *", run: saveResultRedis },
+  { name: "saveResultRedisVirtual", schedule: "*/60 * * * * *", run: saveResultRedisVirtual },
+  { name: "diamondLedgerYesterday", schedule: "5 0 * * *", timezone: "Asia/Kolkata", run: runYesterdayDiamondLedger },
+  { name: "diamondLedger", schedule: "*/1 * * * *", run: () => runGenerateDiamondLedger("cron") },
+  { name: "saveBetfairCasinoResults", schedule: "*/5 * * * * *", run: saveBetfairCasinoResults },
+  { name: "automaticBetfairDecision", schedule: "*/2 * * * *", run: automaticBetfairDecision },
+  { name: "fancyAutomaticDecision", schedule: "*/2 * * * *", run: fancyAutomaticDecision },
+  { name: "distributeBonusToUpperline", schedule: "58 23 * * *", run: distributeBonusToUpperline },
+  { name: "saveAvaitorResults", schedule: "*/30 * * * * *", run: saveAvaitorResults },
+  { name: "fancyBookmakerSocket", every: 500, run: () => throughFancyBookmakerBySocket("", "", "keno") },
+];
 
-cron.schedule("*/5 * * * * *", async () => {
-  console.log("Running cron job... at every 5 sec");
-  await saveResultRedis();
+const startJob = (job) => {
+  let running = false;
+  let pending = false;
+  const tick = async () => {
+    if (running) {
+      pending = true; // run once more when the current run finishes
+      return;
+    }
+    running = true;
+    try {
+      await job.run();
+    } catch (err) {
+      console.error(`[cron:${job.name}] error:`, err?.message || err);
+    } finally {
+      running = false;
+      if (pending) {
+        pending = false;
+        setImmediate(tick);
+      }
+    }
+  };
+
+  if (job.every) {
+    setInterval(tick, job.every);
+  } else {
+    cron.schedule(job.schedule, tick, job.timezone ? { timezone: job.timezone } : undefined);
+  }
+};
+
+const startedJobs = [];
+const stoppedJobs = [];
+JOBS.forEach((job) => {
+  if (!isOn(job.name)) {
+    stoppedJobs.push(job.name);
+    return;
+  }
+  if (typeof job.run !== "function") {
+    console.error(`[cron:${job.name}] not started: its function is not found`);
+    return;
+  }
+  startJob(job);
+  startedJobs.push(job.name);
 });
-
-cron.schedule("*/60 * * * * *", async () => {
-  console.log("Running cron job for saveResultRedisVirtual... at every 5 sec");
-  await saveResultRedisVirtual();
-});
-
-// cron.schedule("*/5 * * * * *", async () => {
-//   console.log("Running cron job for saveBetfairCasinoResults... at every 5 sec");
-//   await saveBetfairCasinoResults();
-// });
-
-// cron.schedule("*/1 * * * *", () => {
-//   console.log("[diamond-ledger] Cron tick (every 1 minute)");
-//   runGenerateDiamondLedger("cron"); // do NOT await inside schedule callback
-// });
-
-// cron.schedule('*/2 * * * *', async () => {
-//   console.log("Running cron job for automaticBetfairDecision... every 2 minutes");
-//   await automaticBetfairDecision();
-// });
-
-// cron.schedule('*/2 * * * *', async () => {
-//   console.log("Running cron job for automaticBetfairDecision... every 2 minutes");
-//   await fancyAutomaticDecision();
-// });
-
-
-
-// cron.schedule("58 23 * * *", async () => {
-//   console.log("Running cron job... at 11:58 PM");
-//   await distributeBonusToUpperline();
-// });
-
-// cron.schedule("*/30 * * * * *", async () => {
-//   console.log("Running cron job... at every 5 sec");
-//   await saveAvaitorResults();
-// });
-
-
-
-// bookmaker And Fancy
-  // setInterval(() => {
-  //     throughFancyBookmakerBySocket("" , "" , "keno");
-  // },  500);
-
-
+console.log(`[cron] ON : ${startedJobs.join(", ") || "-"}`);
+console.log(`[cron] OFF: ${stoppedJobs.join(", ") || "-"}`);
