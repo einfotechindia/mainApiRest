@@ -97,6 +97,43 @@ async function runGenerateDiamondLedger(trigger = "cron") {
 }
 
 
+// once a day at 12:05 AM (IST) for yesterday's date: bets of 11:59 PM - 12:00 AM are settled after midnight,
+// the every-minute run already works on the new day, so yesterday's ledger is made once more
+async function runYesterdayDiamondLedger() {
+  const moment = require("moment-timezone");
+  const date = moment.tz("Asia/Kolkata").subtract(1, "day").format("YYYY-MM-DD");
+
+  // not together with the every-minute run: wait for it (max 10 minutes)
+  for (let waited = 0; isRunning && waited < 600; waited += 5) {
+    await new Promise((resolve) => setTimeout(resolve, 5000));
+  }
+  if (isRunning) {
+    console.error(`[diamond-ledger] SKIP yesterday (${date}): every-minute run still busy after 10 minutes`);
+    return;
+  }
+
+  isRunning = true;
+  const runId = `diamond-ledger-yesterday-${Date.now()}`;
+  const startedAt = Date.now();
+  console.log(`[diamond-ledger] START runId=${runId} date=${date}`);
+  try {
+    await generateDiamondLedger({ body: { date }, cronMeta: { runId } }, null);
+    console.log(`[diamond-ledger] DONE runId=${runId} date=${date} tookMs=${Date.now() - startedAt}`);
+  } catch (err) {
+    console.error(`[diamond-ledger] ERROR runId=${runId} date=${date}\nmessage=${err?.message}\nstack=${err?.stack}`);
+  } finally {
+    isRunning = false;
+    if (pending) {
+      pending = false;
+      setImmediate(() => runGenerateDiamondLedger("pending"));
+    }
+  }
+}
+
+cron.schedule("5 0 * * *", () => {
+  runYesterdayDiamondLedger(); // do NOT await inside schedule callback
+}, { timezone: "Asia/Kolkata" });
+
 cron.schedule("*/5 * * * * *", async () => {
   console.log("Running cron job... at every 5 sec");
   await saveResultRedis();
