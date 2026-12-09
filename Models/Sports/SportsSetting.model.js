@@ -83,39 +83,39 @@ const SportsSettingSchema = new mongoose.Schema(
     },
     soccerMaxAmount : {
       type: Number,
-      default: 100000,
+      default: 10000000,
     },
     tennisMaxAmount : {
       type: Number,
-      default: 100000,
+      default: 10000000,
     },
     cricketMaxAmount : {
       type: Number,
-      default: 100000,
+      default: 10000000,
     },
     greyhoundMaxAmount : {
       type: Number,
-      default: 100000,
+      default: 10000000,
     },
     hourseMaxAmount : {
       type: Number,
-      default: 100000,
+      default: 10000000,
     },
     racesMaxAmount : {
       type: Number,
-      default: 100000,
+      default: 10000000,
     },
     bookmakerMaxAmount : {
       type: Number,
-      default: 100000,
+      default: 10000000,
     },
     fancyMaxAmount : {
       type: Number,
-      default: 100000,
+      default: 10000000,
     },
     casinoMaxAmount : {
       type: Number,
-      default: 100000,
+      default: 10000000,
     },
     // bet delay in seconds, downline can not have less than upline
     bookmakerBetDelay: {
@@ -145,31 +145,31 @@ const SportsSettingSchema = new mongoose.Schema(
     // maximum profit loss, downline can not have more than upline
     bookmakerMaximunProfitLoss: {
       type: Number,
-      default: 100000,
+      default: 10000000,
     },
     fancyMaximunProfitLoss: {
       type: Number,
-      default: 100000,
+      default: 10000000,
     },
     betfairMaximunProfitLoss: {
       type: Number,
-      default: 100000,
+      default: 10000000,
     },
     tennisMaximunProfitLoss: {
       type: Number,
-      default: 100000,
+      default: 10000000,
     },
     soccerMaximunProfitLoss: {
       type: Number,
-      default: 100000,
+      default: 10000000,
     },
     racingMaximunProfitLoss: {
       type: Number,
-      default: 100000,
+      default: 10000000,
     },
     casinoMaximunProfitLoss: {
       type: Number,
-      default: 100000,
+      default: 10000000,
     },
 
     casinoSetting: {},

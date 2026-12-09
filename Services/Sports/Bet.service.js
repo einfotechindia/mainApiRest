@@ -536,10 +536,17 @@ if (isBetfairFlag && finalMarketData && !finalMarketData.playStatus  && playStat
     }
   
   
+  let maximumSessionAmountArray = []
+  let maximumOddsAmountArray = []
+  
   let sessionMaxAmount = coinsSetting.maximum_session_bet ?? 100000;
   let sessionMinAmount = coinsSetting.minimum_session_bet ?? 100;
   let oddsMaxAmount = coinsSetting.maximum_match_bet ?? 200000;
   let oddsMinAmount = coinsSetting.minimum_match_bet ?? 100;
+
+
+  maximumSessionAmountArray.push(sessionMaxAmount)
+  maximumOddsAmountArray.push(oddsMaxAmount)
 
   const oddsOverrideKey = {
     matchOdds: "maximum_matchOdds_coins",
@@ -549,13 +556,16 @@ if (isBetfairFlag && finalMarketData && !finalMarketData.playStatus  && playStat
 
   if (oddsOverrideKey && Number.isFinite(Number(coinsSetting[oddsOverrideKey]))) {
     oddsMaxAmount = Number(coinsSetting[oddsOverrideKey]);
+    maximumOddsAmountArray.push(oddsMaxAmount)
   }
+  
 
 
   if (matchData.sportId == 4 ) {
     let userSportMaxAmount = userSportsSetting && userSportsSetting.cricketMaxAmount ? userSportsSetting.cricketMaxAmount : 0
     if (userSportMaxAmount && userSportMaxAmount != 0) {
-        oddsMaxAmount = Math.min(Number(userSportMaxAmount), oddsMaxAmount)
+      oddsMaxAmount = Math.min(Number(userSportMaxAmount), oddsMaxAmount)
+      maximumOddsAmountArray.push(oddsMaxAmount)
     }
   }
 
@@ -563,7 +573,8 @@ if (isBetfairFlag && finalMarketData && !finalMarketData.playStatus  && playStat
     oddsMaxAmount = settingData && settingData.maxFootballOddsAmt ? settingData.maxFootballOddsAmt : oddsMaxAmount
     let userSportMaxAmount = userSportsSetting && userSportsSetting.soccerMaxAmount ? userSportsSetting.soccerMaxAmount : 0
     if (userSportMaxAmount && userSportMaxAmount != 0) {
-        oddsMaxAmount = Math.min(Number(userSportMaxAmount), oddsMaxAmount)
+      oddsMaxAmount = Math.min(Number(userSportMaxAmount), oddsMaxAmount)
+      maximumOddsAmountArray.push(oddsMaxAmount)
     }
   }
 
@@ -571,7 +582,8 @@ if (isBetfairFlag && finalMarketData && !finalMarketData.playStatus  && playStat
     oddsMaxAmount = settingData && settingData.maxTennisOddsAmt ? settingData.maxTennisOddsAmt : oddsMaxAmount
     let userSportMaxAmount = userSportsSetting && userSportsSetting.tennisMaxAmount ? userSportsSetting.tennisMaxAmount : 0
     if (userSportMaxAmount && userSportMaxAmount != 0) {
-        oddsMaxAmount = Math.min(Number(userSportMaxAmount), oddsMaxAmount)
+      oddsMaxAmount = Math.min(Number(userSportMaxAmount), oddsMaxAmount)
+      maximumOddsAmountArray.push(oddsMaxAmount)
     }
   }
 
@@ -579,7 +591,8 @@ if (isBetfairFlag && finalMarketData && !finalMarketData.playStatus  && playStat
     oddsMaxAmount = settingData && settingData.maxHorseRacingOddsAmt ? settingData.maxHorseRacingOddsAmt : oddsMaxAmount
     let userSportMaxAmount = userSportsSetting && userSportsSetting.horseMaxAmount ? userSportsSetting.horseMaxAmount : 0
     if (userSportMaxAmount && userSportMaxAmount != 0) {
-        oddsMaxAmount = Math.min(Number(userSportMaxAmount), oddsMaxAmount)
+      oddsMaxAmount = Math.min(Number(userSportMaxAmount), oddsMaxAmount)
+      maximumOddsAmountArray.push(oddsMaxAmount)
     }
   }
 
@@ -587,12 +600,14 @@ if (isBetfairFlag && finalMarketData && !finalMarketData.playStatus  && playStat
     oddsMaxAmount = settingData && settingData.maxGreyHoundOddsAmt ? settingData.maxGreyHoundOddsAmt : oddsMaxAmount
     let userSportMaxAmount = userSportsSetting && userSportsSetting.greyhoundMaxAmount ? userSportsSetting.greyhoundMaxAmount : 0
     if (userSportMaxAmount && userSportMaxAmount != 0) {
-        oddsMaxAmount = Math.min(Number(userSportMaxAmount), oddsMaxAmount)
+      oddsMaxAmount = Math.min(Number(userSportMaxAmount), oddsMaxAmount)
+      maximumOddsAmountArray.push(oddsMaxAmount)
     }
   }
       
   if (isBetfairFlag && finalMarketData && finalMarketData.maxBet && finalMarketData.maxBet != 0) {
     oddsMaxAmount = finalMarketData.maxBet
+    maximumOddsAmountArray.push(oddsMaxAmount)
   }
 
 
@@ -701,9 +716,6 @@ if (isBetfairFlag && finalMarketData && !finalMarketData.playStatus  && playStat
         sendOddsData[selectionId + ""].khaai = currentKhaai;
       }
 
-
-
-
       if (process.env.IS_ODDS_CHECK_EXACT && process.env.IS_ODDS_CHECK_EXACT == "false") {
         if (type == "K" && currentKhaai < odds) {
             odds = currentKhaai
@@ -774,9 +786,10 @@ if (isBetfairFlag && finalMarketData && !finalMarketData.playStatus  && playStat
           let userSettingBookmakerMaxAmount = userSportsSetting?.bookmakerMaxAmount ?? 0
           if (userSettingBookmakerMaxAmount && userSettingBookmakerMaxAmount != 0) {
             oddsMaxAmount = Math.min(Number(userSettingBookmakerMaxAmount), oddsMaxAmount)
+            maximumOddsAmountArray.push(oddsMaxAmount)
           }
-
       
+
       
     }
 
@@ -805,7 +818,10 @@ if (isBetfairFlag && finalMarketData && !finalMarketData.playStatus  && playStat
       }
       
     }
-   if (Number(betAmount) > Number(oddsMaxAmount)) {
+
+   let leastMaximumOddsAmount = Math.min(...maximumOddsAmountArray.map(Number));
+
+   if (Number(betAmount) > Number(leastMaximumOddsAmount)) {
   status = "error";
   message = `Maximum Odds Amount Is Acceptable Is ${oddsMaxAmount}`;
   return returnResponse(status, message);
@@ -855,6 +871,10 @@ if (Number(betAmount) < Number(oddsMinAmount)) {
       sessionMaxAmount = Math.round(finalSessionData.max);
     }
 
+
+    
+    maximumSessionAmountArray.push(sessionMaxAmount)
+
     let fancyStatus = true
     if (fancyManager && fancyManager.length > 0) {
       const matchedManager = fancyManager.find(manager =>
@@ -868,12 +888,14 @@ if (Number(betAmount) < Number(oddsMinAmount)) {
       );
       if (matchedManager) {
         sessionMaxAmount = Number(matchedManager.maxBet)
+        maximumSessionAmountArray.push(sessionMaxAmount)
         finalSessionData.com_perm = matchedManager.commission ? "YES" : "NO"
         if (!matchedManager.status) {
           fancyStatus = false
         }
       }
     }
+
 
     if (!fancyStatus) {
       return returnResponse("error", `bet not allowed in this session ${finalSessionData.session_name}`);
@@ -882,9 +904,13 @@ if (Number(betAmount) < Number(oddsMinAmount)) {
     let userSettingFancyMaxAmount = userSportsSetting?.fancyMaxAmount ?? 0
     if (userSettingFancyMaxAmount && userSettingFancyMaxAmount != 0) {
       sessionMaxAmount = Math.min(Number(userSettingFancyMaxAmount), sessionMaxAmount)
+      maximumSessionAmountArray.push(sessionMaxAmount)
     }
 
-    if (betAmount > sessionMaxAmount) {
+    const leastMaximumFancyAmount = Math.min(...maximumSessionAmountArray.map(Number));
+
+  
+    if (betAmount > leastMaximumFancyAmount) {
       status = "error";
       message = `Maximum Fancy Amount Is Acceptable Is ${sessionMaxAmount}`;
       return returnResponse(status, message);
@@ -1029,6 +1055,8 @@ if (Number(betAmount) < Number(oddsMinAmount)) {
     }
 
 
+
+
     if (sendOddsData.lgaai < 0 || sendOddsData.khaai < 0) {
       return returnResponse("error", "odds Expire");
     }
@@ -1060,6 +1088,7 @@ if (Number(betAmount) < Number(oddsMinAmount)) {
       let teamName = odds.team_name
       if (matchData.sportId == 1 && /goals?/i.test(teamName) && isBetfairFlag && finalMarketData && !finalMarketData.maxBet) {
         oddsMaxAmount = settingData && settingData.maxFootballGoalLineAmt ? settingData.maxFootballGoalLineAmt : oddsMaxAmount
+        maximumOddsAmountArray.push(oddsMaxAmount)
         let isUnderOverGoal = true
         if(userSportsSetting && !userSportsSetting.isUnderOverGoal) {
           isUnderOverGoal = false
@@ -1074,7 +1103,13 @@ if (Number(betAmount) < Number(oddsMinAmount)) {
       }
 
 
-      if (betAmount > oddsMaxAmount) {
+     
+
+
+      leastMaximumOddsAmount = Math.min(...maximumOddsAmountArray.map(Number));
+
+
+      if (betAmount > leastMaximumOddsAmount) {
         status = "error";
         message = `Maximum Odds Amount Is Acceptable Is ${oddsMaxAmount}`;
         return returnResponse(status, message);

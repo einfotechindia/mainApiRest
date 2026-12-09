@@ -4768,6 +4768,7 @@ const generateCasinoClientLedger = async (req, res) => {
   }
 };
 
+
 const betsDelete = async (req, res) => {
   const bodyData = req.body;
   const userData = req.loggedInUser;
@@ -4820,6 +4821,7 @@ const betsDelete = async (req, res) => {
     deletedRemark = bodyData.deletedRemark;
   }
   let clientData = [];
+
   if (betsType == "fancy") {
     await FancyBetModel.updateMany(
       {
@@ -4866,55 +4868,78 @@ const betsDelete = async (req, res) => {
     );
   }
 
+
   if (betsType == "casino") {
-    await internationalCasinoBetList.updateMany(
-      {
-        _id: {
-          $in: bodyData._id,
-        },
-      },
-      {
-        $set: { isDeleted: true },
-      }
-    );
 
-    betsData = await internationalCasinoBetList.find(
-      {
-        _id: {
-          $in: bodyData._id,
-        },
-      },
-      {
-        clientId: 1,
-        gameId: 1,
+      let betsData = await internationalCasinoBetList.find({
+        _id: { $in: bodyData._id }
+      }).select({ transactionId: 1, clientId: 1 ,gameId: 1,
         roundId: 1,
-      }
-    );
+      }).lean();
+    
 
+      let transactionIdArray = betsData
+        .filter(bet => bet.transactionId)
+        .map(bet => bet.transactionId);
+    
+    
+    
+      let roundIdArray = betsData
+        .filter(bet => bet.roundId)
+        .map(bet => bet.roundId);
+    
+
+      let userIdArray = [
+          ...new Set(
+            betsData
+              .filter(bet => bet.clientId)
+              .map(bet => bet.clientId.toString())
+          )
+        ].map(id => new ObjectId(id));
+
+    
+    
     betsData.map(async (data) => {
       let pushData = {
         userId: data.clientId,
       };
+
+
       clientData.push(pushData);
+
       let deleteWhere = {
         userType: "client",
         marketId: data.gameId,
         eventId: data.roundId,
         userId: data.clientId,
       };
+
       await TransactionLogModel.deleteMany(deleteWhere);
+      
+      let crickDelete = await CrickTransactionLogModel.deleteMany({
+          transactionId: { $in: transactionIdArray },
+          "userIdArray.userId": { $in: userIdArray }
+      });
+        
+      let StatementDelete = await StatementModel.deleteMany({
+          roundId: { $in: roundIdArray },
+          statementFor: "internationalCasino",
+          "userIdArray.userId": { $in: userIdArray },
+      });
+      
     });
+
   }
 
+    clientData.map(async (data) => {
+      let hasKey = finalClientArray.hasOwnProperty(data.userId);
+      if (!hasKey) {
+        finalClientArray[data.userId] = data;
+        uniqueClientData.push(data.userId);
+        await client.del(`${data.userId}_fancyData_${bodyData.marketId}`);
+        await client.del(`${data.userId}_oddsData_${bodyData.marketId}`);
+      }
 
-  clientData.map(async (data) => {
-    let hasKey = finalClientArray.hasOwnProperty(data.userId);
-    if (!hasKey) {
-      finalClientArray[data.userId] = data;
-      uniqueClientData.push(data.userId);
-      await client.del(`${data.userId}_fancyData_${bodyData.marketId}`);
-      await client.del(`${data.userId}_oddsData_${bodyData.marketId}`);
-    }
   });
 
 

@@ -307,13 +307,16 @@ const buildChanges = (bodyData, settingDoc, uplineDoc) => {
     const selfValue = settingDoc.selfSetting?.[key];
     let value = bodyData[key];
     let nextSelf;
+    // a flag missing in the doc reads as the schema default (true) here, but the bet check reads the doc
+    // as it is and takes a missing flag as off; so turning it on must write it, it is not "no change"
+    const flagMissing = SPORTS_FLAGS.includes(key) && (settingDoc[key] === undefined || settingDoc[key] === null);
 
     if (SPORTS_FLAGS.includes(key)) {
       if (typeof value !== "boolean") {
         changes.errors.push(`${key} must be true or false`);
         return;
       }
-      if (value === current) return;
+      if (value === current && !flagMissing) return;
       if (value && upline === false && selfValue !== false) {
         changes.errors.push(`${key} is locked by upline`);
         return;
@@ -376,9 +379,9 @@ const buildChanges = (bodyData, settingDoc, uplineDoc) => {
     }
 
     const nextValue = combine(key, upline, nextSelf);
-    if (!sameValue(key, nextValue, current)) changes.effective[key] = nextValue;
+    if (!sameValue(key, nextValue, current) || flagMissing) changes.effective[key] = nextValue;
 
-    changes.oldValues[key] = current;
+    changes.oldValues[key] = flagMissing ? null : current;
     changes.newValues[key] = value;
   });
 
@@ -904,22 +907,63 @@ const repairSettingDocs = async (rootUser) => {
   }
 };
 
+// A user's own setting (any user but the owner): the values it has now were given by its upline,
+// and they are kept in the same place as the user's own values, so here the user can only make
+// its setting stricter (turn off, lower a limit, more bet delay, block more ids), never undo what the upline set.
+// Keys that would loosen the setting are left out with a reason; the other keys go on as usual.
+const stricterOnly = (bodyData, settingDoc) => {
+  const body = { ...bodyData };
+  const errors = [];
+  SETTING_KEYS.forEach((key) => {
+    if (body[key] === undefined) return;
+    const current = storedValue(settingDoc, key);
+    let value = body[key];
+    let loosens = false;
+    if (SPORTS_FLAGS.includes(key)) {
+      // missing in the doc = off for the bet check, see buildChanges
+      const isOff = current === false || settingDoc[key] === undefined || settingDoc[key] === null;
+      loosens = value === true && isOff;
+      if (loosens) errors.push(`${key} can be turned on only by your upline`);
+    } else if (NUMBER_FIELDS.includes(key)) {
+      if (typeof value === "string" && value.trim() !== "") value = Number(value);
+      if (typeof value !== "number" || !Number.isFinite(value)) return; // buildChanges gives the error
+      if (BET_DELAY_FIELDS.includes(key)) {
+        loosens = value < current;
+        if (loosens) errors.push(`${key} cannot be less than your current bet delay ${current}, only your upline can lower it`);
+      } else {
+        loosens = value > current;
+        if (loosens) errors.push(`${key} cannot be more than your current limit ${current}, only your upline can raise it`);
+      }
+    } else if (Array.isArray(value)) {
+      const removed = current.filter((id) => !toStringArray(value).includes(id));
+      loosens = removed.length > 0;
+      if (loosens) errors.push(`${BLOCK_LIST_NAMES[key]} ${removed.join(", ")} can be unblocked only by your upline`);
+    }
+    if (loosens) delete body[key];
+  });
+  return { body, errors };
+};
+
+// downlineUserId: the user whose setting is updated; left out = the logged-in user's own setting
 const updateGameSportsSetting = async (bodyData, loginData) => {
-  if (!ObjectId.isValid(bodyData.downlineUserId)) {
+  // staff works on users of its owner's tree, it has no setting of its own
+  if (!bodyData.downlineUserId && loginData.userType === "staff") {
     return returnResponse("error", "downlineUserId is required");
+  }
+  const targetUserId = bodyData.downlineUserId || loginData.userId;
+  if (!ObjectId.isValid(targetUserId)) {
+    return returnResponse("error", "downlineUserId is not valid");
   }
 
   const userData = await UserModel.findOne({
-    userId: new ObjectId(bodyData.downlineUserId),
+    userId: new ObjectId(targetUserId),
   }).lean();
 
-  if (!userData || !canAccessUser(loginData, userData)) {
+  if (!userData || userData.userType === "staff" || !canAccessUser(loginData, userData)) {
     return returnResponse("error", "downline User Not Found");
   }
 
-  if (sameId(userData.userId, loginData.userId) && userData.userType !== "owner") {
-    return returnResponse("error", "you are not authorised to update your own setting");
-  }
+  const ownSetting = sameId(userData.userId, loginData.userId) && userData.userType !== "owner";
 
   // without redis the lock and the cache can not be kept right, so nothing is updated
   let lock;
@@ -940,7 +984,9 @@ const updateGameSportsSetting = async (bodyData, loginData) => {
     const uplineDoc = await getUplineDoc(userData);
     const settingDoc = await getSettingDoc(userData, uplineDoc);
 
-    const changes = buildChanges(bodyData, settingDoc, uplineDoc);
+    const strict = ownSetting ? stricterOnly(bodyData, settingDoc) : { body: bodyData, errors: [] };
+    const changes = buildChanges(strict.body, settingDoc, uplineDoc);
+    changes.errors.unshift(...strict.errors);
     // a key with an error is left as it is, the other keys are still saved;
     // only when nothing at all can be saved the whole request is an error
     const hasValidChange =

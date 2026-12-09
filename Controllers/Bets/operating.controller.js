@@ -352,7 +352,289 @@ const getBetsList = async (req, res) => {
 };
 
 
+// filters shared by the Int. Bet List and its top-10 reports: username (any user type, downline included), date,
+// round, game, provider, ip, stake range, deleted / not deleted, declared / not declared, won / lost / pending.
+// Returns { where } or { error }.
+const buildIntCasinoWhere = async (bodyData) => {
+  const { detectIsTime } = require("../../Helpers/CommonHelper");
+
+  // "1" / 1 / true => true, "0" / 0 / false => false, anything else (missing, "", "all") => no filter
+  const toFlag = (value) => {
+    if (value === true || value === 1 || value === "1" || value === "true") return true;
+    if (value === false || value === 0 || value === "0" || value === "false") return false;
+    return null;
+  };
+
+  let where = {};
+
+  const isDeleted = toFlag(bodyData.isDeleted);
+  if (isDeleted !== null) where.isDeleted = isDeleted;
+
+  const isDeclare = toFlag(bodyData.isDeclare);
+  if (isDeclare !== null) where.isDeclare = isDeclare;
+
+  // result: "won" (declared, got money back) / "lost" (declared, nothing back) / "pending" (not declared)
+  if (bodyData.result === "won") {
+    where.isDeclare = true;
+    where.creditAmount = { $gt: 0 };
+  } else if (bodyData.result === "lost") {
+    where.isDeclare = true;
+    where.creditAmount = { $in: [0, null] };
+  } else if (bodyData.result === "pending") {
+    where.isDeclare = false;
+  }
+
+  const minStake = parseFloat(bodyData.minStake);
+  const maxStake = parseFloat(bodyData.maxStake);
+  if (!isNaN(minStake) || !isNaN(maxStake)) {
+    where.debitAmount = {};
+    if (!isNaN(minStake)) where.debitAmount.$gte = minStake;
+    if (!isNaN(maxStake)) where.debitAmount.$lte = maxStake;
+  }
+
+  if (bodyData.providerName && String(bodyData.providerName).trim()) where.providerName = String(bodyData.providerName).trim();
+  if (bodyData.ip && String(bodyData.ip).trim()) where.ip = String(bodyData.ip).trim();
+
+  if (bodyData.fromDate && bodyData.toDate) {
+    const isTime = detectIsTime(bodyData.fromDate, bodyData.toDate);
+    const dateWhere = await dateWhereCond(bodyData.fromDate, bodyData.toDate, false, isTime);
+    if (isTime) {
+      where.createdAt = dateWhere;
+    } else {
+      where.date = dateWhere;
+    }
+  }
+
+  if (bodyData.roundId && String(bodyData.roundId).trim()) where.roundId = String(bodyData.roundId).trim();
+  if (bodyData.gameId && String(bodyData.gameId).trim()) where.gameId = String(bodyData.gameId).trim();
+
+  // casino bets have no userId, only clientId and the upline ids (agentId, masterId ...),
+  // so the user's own type decides the field: client => clientId, agent => agentId (all his downline)
+  if (bodyData.username && String(bodyData.username).trim()) {
+    const userData = await getUserIdByUsername(String(bodyData.username).trim());
+    if (userData.status !== "success" || !userData.userDetails || !userData.userDetails.userId) {
+      return { error: "username not found" };
+    }
+    where = whereHelper(
+      { userId: userData.userDetails.userId, userType: userData.userDetails.userType },
+      where
+    );
+  }
+
+  return { where };
+};
+
+// operating panel Int. Bet List: the filters above, sorting, pagination and totals over the whole filtered set
+const intCasinoBetList = async (req, res) => {
+  try {
+    const bodyData = req.body || {};
+    const internationalCasinoBet = require("../../Models/BetsList/InternationalCasinoBetsList.model");
+
+    const pageNo = Math.max(parseInt(bodyData.pageNo, 10) || 1, 1);
+    const size = Math.min(Math.max(parseInt(bodyData.size, 10) || 100, 1), 1000);
+
+    const { where, error } = await buildIntCasinoWhere(bodyData);
+    if (error) return SendResponse(res, "error", error);
+
+    const fields = {
+      betType: 1,
+      debitAmount: 1,
+      creditAmount: 1,
+      rollbackAmount: 1,
+      rollbackReason: 1,
+      gameId: 1,
+      gameName: 1,
+      providerName: 1,
+      subProviderName: 1,
+      roundId: 1,
+      transactionId: 1,
+      isDeclare: 1,
+      isDeleted: 1,
+      ip: 1,
+      createdAt: 1,
+      userInfo: 1,
+      actualBetAmount: 1,
+    };
+
+    const SORTS = {
+      latest: { _id: -1 },
+      oldest: { _id: 1 },
+      stakeDesc: { debitAmount: -1, _id: -1 },
+      stakeAsc: { debitAmount: 1, _id: -1 },
+      winDesc: { creditAmount: -1, _id: -1 },
+    };
+    const sort = SORTS[bodyData.sortBy] || SORTS.latest;
+
+    // game / provider dropdowns: every game in the other filters, so picking one game still lists the rest
+    const gamesWhere = { ...where };
+    delete gamesWhere.gameId;
+    delete gamesWhere.providerName;
+
+    const [totalCount, list, totals, games, providers] = await Promise.all([
+      internationalCasinoBet.countDocuments(where),
+      internationalCasinoBet
+        .find(where, fields)
+        .sort(sort)
+        .skip(size * (pageNo - 1))
+        .limit(size),
+      internationalCasinoBet.aggregate([
+        { $match: where },
+        {
+          $group: {
+            _id: null,
+            totalStake: { $sum: { $ifNull: ["$debitAmount", 0] } },
+            totalProfit: {
+              $sum: {
+                $cond: [
+                  { $and: ["$isDeclare", { $gt: ["$creditAmount", 0] }] },
+                  { $subtract: ["$creditAmount", "$debitAmount"] },
+                  0,
+                ],
+              },
+            },
+            totalLoss: {
+              $sum: {
+                $cond: [
+                  { $and: ["$isDeclare", { $eq: [{ $ifNull: ["$creditAmount", 0] }, 0] }] },
+                  { $ifNull: ["$debitAmount", 0] },
+                  0,
+                ],
+              },
+            },
+          },
+        },
+      ]),
+      internationalCasinoBet.aggregate([
+        { $match: gamesWhere },
+        {
+          $group: {
+            _id: "$gameId",
+            gameName: { $first: "$gameName" },
+            providerName: { $first: "$providerName" },
+            count: { $sum: 1 },
+          },
+        },
+        { $sort: { count: -1 } },
+        { $limit: 500 },
+      ]),
+      internationalCasinoBet.aggregate([
+        { $match: gamesWhere },
+        { $group: { _id: "$providerName", count: { $sum: 1 } } },
+        { $sort: { count: -1 } },
+      ]),
+    ]);
+
+    const sum = totals[0] || {};
+    return SendResponse(res, "success", "Fetch List Successfuly", {
+      list,
+      games: games
+        .filter((game) => game._id)
+        .map((game) => ({ gameId: game._id, gameName: game.gameName || game._id, providerName: game.providerName || "", count: game.count })),
+      providers: providers
+        .filter((provider) => provider._id)
+        .map((provider) => ({ providerName: provider._id, count: provider.count })),
+      totalCount,
+      pageNo,
+      size,
+      totalStake: sum.totalStake || 0,
+      totalProfit: sum.totalProfit || 0,
+      totalLoss: sum.totalLoss || 0,
+    });
+  } catch (error) {
+    console.log("intCasinoBetList error in operating controller", error);
+    return SendResponse(res, "error", "intCasinoBetList error", error);
+  }
+};
+
+// client's net on a bet: declared => credit - debit, not declared => 0
+const INT_CASINO_NET = {
+  $cond: ["$isDeclare", { $subtract: [{ $ifNull: ["$creditAmount", 0] }, { $ifNull: ["$debitAmount", 0] }] }, 0],
+};
+
+// top-10 reports of the Int. Bet List, on the same filters:
+// topWinners / topLosers (players by net), topPlayers (most bets), topGames (most bets), bigWins (single bets)
+const intCasinoTopStats = async (req, res) => {
+  try {
+    const bodyData = req.body || {};
+    const internationalCasinoBet = require("../../Models/BetsList/InternationalCasinoBetsList.model");
+
+    const { where, error } = await buildIntCasinoWhere(bodyData);
+    if (error) return SendResponse(res, "error", error);
+
+    const limit = Math.min(Math.max(parseInt(bodyData.limit, 10) || 10, 1), 100);
+
+    const playerGroup = {
+      $group: {
+        _id: "$clientId",
+        username: { $first: "$userInfo.username" },
+        name: { $first: "$userInfo.name" },
+        bets: { $sum: 1 },
+        stake: { $sum: { $ifNull: ["$debitAmount", 0] } },
+        returned: { $sum: { $cond: ["$isDeclare", { $ifNull: ["$creditAmount", 0] }, 0] } },
+        net: { $sum: INT_CASINO_NET },
+        games: { $addToSet: "$gameId" },
+        lastBetAt: { $max: "$createdAt" },
+      },
+    };
+    const playerProject = { $project: { username: 1, name: 1, bets: 1, stake: 1, returned: 1, net: 1, games: { $size: "$games" }, lastBetAt: 1 } };
+
+    const PIPELINES = {
+      topWinners: [playerGroup, { $match: { net: { $gt: 0 } } }, { $sort: { net: -1 } }, { $limit: limit }, playerProject],
+      topLosers: [playerGroup, { $match: { net: { $lt: 0 } } }, { $sort: { net: 1 } }, { $limit: limit }, playerProject],
+      topPlayers: [playerGroup, { $sort: { bets: -1, stake: -1 } }, { $limit: limit }, playerProject],
+      topGames: [
+        {
+          $group: {
+            _id: "$gameId",
+            gameName: { $first: "$gameName" },
+            providerName: { $first: "$providerName" },
+            bets: { $sum: 1 },
+            stake: { $sum: { $ifNull: ["$debitAmount", 0] } },
+            net: { $sum: INT_CASINO_NET },
+            players: { $addToSet: "$clientId" },
+          },
+        },
+        { $sort: { bets: -1, stake: -1 } },
+        { $limit: limit },
+        { $project: { gameName: 1, providerName: 1, bets: 1, stake: 1, net: 1, players: { $size: "$players" } } },
+      ],
+      bigWins: [
+        { $match: { isDeclare: true, creditAmount: { $gt: 0 } } },
+        { $addFields: { net: INT_CASINO_NET } },
+        { $match: { net: { $gt: 0 } } },
+        { $sort: { net: -1 } },
+        { $limit: limit },
+        {
+          $project: {
+            username: "$userInfo.username",
+            name: "$userInfo.name",
+            gameName: 1,
+            providerName: 1,
+            roundId: 1,
+            stake: "$debitAmount",
+            returned: "$creditAmount",
+            net: 1,
+            createdAt: 1,
+          },
+        },
+      ],
+    };
+
+    const pipeline = PIPELINES[bodyData.type];
+    if (!pipeline) return SendResponse(res, "error", "type must be one of " + Object.keys(PIPELINES).join(", "));
+
+    const list = await internationalCasinoBet.aggregate([{ $match: where }, ...pipeline]);
+    return SendResponse(res, "success", "Fetch List Successfuly", { type: bodyData.type, list });
+  } catch (error) {
+    console.log("intCasinoTopStats error in operating controller", error);
+    return SendResponse(res, "error", "intCasinoTopStats error", error);
+  }
+};
+
+
 module.exports = {
   getSessionList,
-  getBetsList
+  getBetsList,
+  intCasinoBetList,
+  intCasinoTopStats
 };

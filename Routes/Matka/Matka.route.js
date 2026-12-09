@@ -58,6 +58,11 @@ router.post(
 );
 
 
+// operating panel: download the matka list / matka game types as JSON, or replace the whole list from such a file (owner only)
+router.post("/matkaListExport", verifyToken, matkaController.matkaListExport);
+router.post("/matkaListImport", verifyToken, matkaController.matkaListImport);
+router.post("/matkaGameTypeExport", verifyToken, matkaController.matkaGameTypeExport);
+router.post("/matkaGameTypeImport", verifyToken, matkaController.matkaGameTypeImport);
 // resultController
 router.post("/matkaResult", verifyToken, matkaResultController.matkaResult);
 

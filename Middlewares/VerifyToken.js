@@ -55,6 +55,7 @@ async function verifyToken(req, res, next) {
     // Multi Login (diamondAdmin /app/multiLogin): its token is the parent's token plus multiLoginId.
     // Only for such tokens: refuse when that login is locked / logged out / changed, or when none of its privileges
     // allows this API (Helpers/MultiLoginGuard.js). Normal tokens never enter this block.
+    
     if (decodedToken.multiLoginId) {
       const MultiLoginGuard = require("../Helpers/MultiLoginGuard");
       const refused = await MultiLoginGuard.checkRequest(decodedToken, req);
@@ -115,17 +116,22 @@ async function verifyToken(req, res, next) {
     
     if (decodedToken.userType === "client") {
         if (!user.isDemoClient && process.env.IS_CLIENT_MULTILOGIN !== "true") {
-          if (decodedToken.deviceHash !== currentHash || user.authenticateToken != decodedToken.authToken && token !== user.jwtToken) {
+          if (user.authenticateToken != decodedToken.authToken && token !== user.jwtToken) {
             return SendResponse(res, "Unauthorized", msg("auth.tokenExpired"));
           }
         }else if(user.isDemoClient && process.env.IS_DEMO_CLIENT_ACCESS !== "true"){
-          if (decodedToken.deviceHash !== currentHash || user.authenticateToken != decodedToken.authToken && token !== user.jwtToken) {
+          if (user.authenticateToken != decodedToken.authToken && token !== user.jwtToken) {
             return SendResponse(res, "Unauthorized", msg("auth.tokenExpired"));
           }
         }
+    } else if((decodedToken.userType !== "client" || decodedToken.userType !== "owner" || decodedToken.userType !== "staff") && process.env.IS_USER_MULTILOGIN !== "true"){
+      if (user.authenticateToken != decodedToken.authToken && token !== user.jwtToken) {
+            return SendResponse(res, "Unauthorized", msg("auth.tokenExpired"));
+      }
     }
 
 
+    
     if (path == "/userBalance") {
           return SendResponse(res, "Success", "", {
             coins: user.coins,
@@ -133,6 +139,16 @@ async function verifyToken(req, res, next) {
             profitLoss:  user.profitLoss ? user.profitLoss : 0,
           });
     }
+    
+
+
+     if (process.env.IS_IP_CHECK_API && process.env.IS_IP_CHECK_API == "true") {
+      if (decodedToken.deviceHash !== currentHash) {
+            return SendResponse(res, "Unauthorized", msg("auth.tokenExpired"));
+      }
+     }
+    
+    
     
  
     setImmediate(() => {
@@ -267,6 +283,7 @@ const API_PERMISSION_MAP = {
   "/intCasinoDetail": { key: "intCasino", action: "view" },
   "/updateIntCasino": { key: "intCasino", action: "update" },
   "/intCasinoBetList": { key: "intBetList", action: "view" },
+  "/intCasinoTopStats": { key: "intBetList", action: "view" },
   "/unsettledIntBetList": { key: "unsettledIntBetList", action: "view" },
   "/generateIntCasinoLedger": { key: "intLedger", action: "view" },
 

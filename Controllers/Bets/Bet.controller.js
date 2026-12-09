@@ -1520,6 +1520,7 @@ const betsList = async (req, res) => {
 
     // ------------------ CLIENT EXPOSURE MERGE OUTPUT ------------------
     if (isClientExposure) {
+      
       const finalReturnData = [];
 
       if (Array.isArray(fancyBetData) && fancyBetData.length) {
@@ -1533,6 +1534,9 @@ const betsList = async (req, res) => {
             odds: value.odds,
             userInfo: value.userInfo,
             marketType: "fancy",
+            marketId: fancyBetData?.marketId,
+            eventId: fancyBetData?.eventId,
+            selectionId: fancyBetData?.selectionId,
           });
         });
       }
@@ -1548,7 +1552,10 @@ const betsList = async (req, res) => {
             odds: value.odds,
             userInfo: value.userInfo,
             marketType: "odds",
-            decisionSelectionIdArray : value.decisionSelectionIdArray
+            decisionSelectionIdArray: value.decisionSelectionIdArray,
+            marketId: oddsBetData?.marketId,
+            eventId: oddsBetData?.eventId,
+            selectionId: oddsBetData?.selectionId,
           });
         });
       }
@@ -1589,6 +1596,10 @@ const betsList = async (req, res) => {
             odds: value.odds,
             userInfo: value.userInfo,
             marketType: "diamondCasino",
+            marketId: oddsBetData?.roundId,
+            eventId: oddsBetData?.eventId,
+            selectionId: oddsBetData?.selectionId,
+            
           });
         });
       }
