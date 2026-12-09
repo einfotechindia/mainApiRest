@@ -46,35 +46,53 @@ const CACHE_SECONDS_WATCHED = 300;
 const CACHE_SECONDS_UNWATCHED = 5;
 const OPEN_BET_FIELDS = "_id userId marketId betfairMarketId eventId selectionId amount odds type oddsType";
 
+// change stream state: idle (not started) -> starting -> on | retry (error, starts again after a minute)
+// | off (standalone mongo, never tried again). Only "on" gives the long cache.
+let streamState = "idle";
 let changeStream = null;
-let watching = false;
+let changeCount = 0; // +1 on every change, so a list read before a change is not cached for long
 
 const clearOpenBetsCache = () => client.del(OPEN_BETS_CACHE_KEY).catch(() => {});
 
 const startWatching = () => {
-  if (changeStream) return;
+  if (streamState !== "idle") return;
+  streamState = "starting";
+  let stream;
   try {
-    changeStream = OpenBetsModel.watch([], { fullDocument: "default" });
-    changeStream.on("change", () => {
-      watching = true;
-      clearOpenBetsCache();
-    });
-    // first event or 2s without an error = the stream is working
-    setTimeout(() => { if (changeStream) watching = true; }, 2000);
-    changeStream.on("error", (err) => {
-      if (watching || !/replica set/i.test(err?.message || "")) log("change stream stopped:", err?.message || err);
-      watching = false;
-      const stream = changeStream;
-      changeStream = null;
-      if (stream) stream.close().catch(() => {});
-      // standalone mongo will never have it: do not try again; any other error: try again in a minute
-      if (!/replica set/i.test(err?.message || "")) setTimeout(startWatching, 60000);
-      else changeStream = false;
-    });
+    stream = OpenBetsModel.watch([], { fullDocument: "default" });
   } catch (err) {
     log("change stream not available:", err?.message || err);
-    changeStream = false;
+    streamState = "off";
+    return;
   }
+  changeStream = stream;
+  // no error in the first 2s = the stream works (a standalone mongo fails at once)
+  const startedTimer = setTimeout(() => {
+    if (changeStream === stream && streamState === "starting") streamState = "on";
+  }, 2000);
+
+  stream.on("change", () => {
+    if (changeStream !== stream) return;
+    streamState = "on";
+    changeCount++;
+    clearOpenBetsCache();
+  });
+
+  stream.on("error", (err) => {
+    if (changeStream !== stream) return;
+    clearTimeout(startedTimer);
+    changeStream = null;
+    stream.close().catch(() => {});
+    clearOpenBetsCache(); // changes may have been missed while it was failing
+    const message = err?.message || String(err);
+    if (/replica set/i.test(message)) {
+      streamState = "off"; // standalone mongo: short cache only, never try again
+      return;
+    }
+    log("change stream stopped, trying again in a minute:", message);
+    streamState = "retry";
+    setTimeout(() => { streamState = "idle"; }, 60000);
+  });
 };
 
 const loadOpenBets = async () => {
@@ -82,8 +100,11 @@ const loadOpenBets = async () => {
   if (cached) {
     try { return JSON.parse(cached); } catch (err) { /* read again below */ }
   }
+  const changesBefore = changeCount;
   const openBets = await OpenBetsModel.find({ isDeclare: 0 }).select(OPEN_BET_FIELDS).lean();
-  await client.set(OPEN_BETS_CACHE_KEY, JSON.stringify(openBets), "EX", watching ? CACHE_SECONDS_WATCHED : CACHE_SECONDS_UNWATCHED);
+  // a change while reading may not be in this list: then keep it only for the short time
+  const longCache = streamState === "on" && changeCount === changesBefore;
+  await client.set(OPEN_BETS_CACHE_KEY, JSON.stringify(openBets), "EX", longCache ? CACHE_SECONDS_WATCHED : CACHE_SECONDS_UNWATCHED);
   return openBets;
 };
 
