@@ -124,7 +124,7 @@ async function verifyToken(req, res, next) {
             return SendResponse(res, "Unauthorized", msg("auth.tokenExpired"));
           }
         }
-    } else if((decodedToken.userType !== "client" || decodedToken.userType !== "owner" || decodedToken.userType !== "staff") && process.env.IS_USER_MULTILOGIN !== "true"){
+    } else if((decodedToken.userType !== "client" && decodedToken.userType !== "owner" && decodedToken.userType !== "staff") && process.env.IS_USER_MULTILOGIN !== "true"){
       if (user.authenticateToken != decodedToken.authToken && token !== user.jwtToken) {
             return SendResponse(res, "Unauthorized", msg("auth.tokenExpired"));
       }

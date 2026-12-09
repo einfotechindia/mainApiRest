@@ -1534,9 +1534,9 @@ const betsList = async (req, res) => {
             odds: value.odds,
             userInfo: value.userInfo,
             marketType: "fancy",
-            marketId: fancyBetData?.marketId,
-            eventId: fancyBetData?.eventId,
-            selectionId: fancyBetData?.selectionId,
+            marketId: value.marketId,
+            eventId: value.eventId,
+            selectionId: value.selectionId,
           });
         });
       }
@@ -1553,9 +1553,9 @@ const betsList = async (req, res) => {
             userInfo: value.userInfo,
             marketType: "odds",
             decisionSelectionIdArray: value.decisionSelectionIdArray,
-            marketId: oddsBetData?.marketId,
-            eventId: oddsBetData?.eventId,
-            selectionId: oddsBetData?.selectionId,
+            marketId: value.marketId,
+            eventId: value.eventId,
+            selectionId: value.selectionId,
           });
         });
       }
@@ -1596,10 +1596,9 @@ const betsList = async (req, res) => {
             odds: value.odds,
             userInfo: value.userInfo,
             marketType: "diamondCasino",
-            marketId: oddsBetData?.roundId,
-            eventId: oddsBetData?.eventId,
-            selectionId: oddsBetData?.selectionId,
-            
+            marketId: value.roundId,
+            eventId: value.eventId,
+            selectionId: value.sid,
           });
         });
       }
