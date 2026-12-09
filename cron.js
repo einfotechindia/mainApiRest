@@ -24,9 +24,25 @@ const {
   throughFancyBookmakerBySocket,
 } = require("./Controllers/cron.controller");
 
+const { matchOpenBets } = require("./Services/Sports/OpenBetMatcher.service");
+
 const fs = require("fs");
 
 db.initialize();
+
+// open bets: placed by the server when the odds come (client logged out or not), see OpenBetMatcher.service
+let openBetMatcherRunning = false;
+cron.schedule("* * * * * *", async () => {
+  if (openBetMatcherRunning) return;
+  openBetMatcherRunning = true;
+  try {
+    await matchOpenBets();
+  } catch (error) {
+    console.error("Error in openBetMatcher cron:", error);
+  } finally {
+    openBetMatcherRunning = false;
+  }
+});
 const lockFilePath = "cron.lock";
 
 cron.schedule("*/10 * * * *", async () => {

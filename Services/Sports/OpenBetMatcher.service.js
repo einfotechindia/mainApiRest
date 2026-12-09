@@ -1,0 +1,286 @@
+// Open bets placed by the server (cron.js, every second), so an open bet is placed even when the client has logged out.
+// Until now only the client's frontend compared the live odds with its open bets and called oddBetPlaced.
+//
+// Each run:
+//   1. all open bets (OpenBetsList, isDeclare 0), grouped by betfair market: the odds of a market are fetched once
+//      (same odds url as checkLiveMatchOdds uses for match odds)
+//   2. an open bet is due when the live odds are the same or better for the client:
+//        L (back / lagai) : live back price >= open bet odds
+//        K (lay / khai)   : live lay price  <= open bet odds
+//   3. a due open bet is placed by calling the existing oddBetPlaced (Bet.controller) exactly like the frontend does
+//      (isOpenBet, openBetId), so balance, exposure, limits, bet delay, position and the open bet removal stay as they are.
+//      The live price is sent as odds; oddBetPlaced places the bet on the open bet's own odds.
+//
+// Placed twice? oddBetPlaced has no lock of its own (old code not changed), so:
+//   - one run at a time over all servers (redis lock), and one try at a time per open bet (redis lock)
+//   - a client who is online: its frontend still places the bet; the server places it only when the odds have been
+//     good for ONLINE_GRACE_MS and the open bet is still there (frontend closed / stale online list)
+//   - a failed try waits RETRY_AFTER_MS before the next one (reason is logged)
+
+const axios = require("axios");
+const { ObjectId } = require("mongodb");
+const OpenBetsModel = require("../../Models/BetsList/OpenBetsList.model");
+const UserModel = require("../../Models/User/User.model");
+const { client } = require("../../Helpers/RedisHelper");
+const { getSettingData } = require("../../Helpers/CommonHelper");
+const { getAllOnlineUsers } = require("../../socket.js");
+const BetController = require("../../Controllers/Bets/Bet.controller");
+
+const RUN_LOCK_KEY = "openBetMatcher:running";
+const RUN_LOCK_SECONDS = 30;
+const BET_LOCK_SECONDS = 30; // oddBetPlaced can wait for the bet delay (max 20s)
+const ONLINE_GRACE_MS = 10000;
+const RETRY_AFTER_MS = 5000;
+const USERS_AT_ONCE = 10;
+
+// open bets list kept in redis, so the run every second does not read the database:
+//   - redis empty / expired -> read from the database once and saved in redis
+//   - any insert / update / delete of an open bet (old code or this service) -> redis key removed by a change stream
+//     (needs a replica set / Atlas); then the cache lives CACHE_SECONDS_WATCHED as a safety net
+//   - no change stream (standalone mongo) -> the cache lives CACHE_SECONDS_UNWATCHED, a new open bet is seen in that time
+//   - an open bet placed by this service removes the key itself; just before placing, the bet is checked in the database
+const OPEN_BETS_CACHE_KEY = "openBetMatcher:openBets";
+const CACHE_SECONDS_WATCHED = 300;
+const CACHE_SECONDS_UNWATCHED = 5;
+const OPEN_BET_FIELDS = "_id userId marketId betfairMarketId eventId selectionId amount odds type oddsType";
+
+let changeStream = null;
+let watching = false;
+
+const clearOpenBetsCache = () => client.del(OPEN_BETS_CACHE_KEY).catch(() => {});
+
+const startWatching = () => {
+  if (changeStream) return;
+  try {
+    changeStream = OpenBetsModel.watch([], { fullDocument: "default" });
+    changeStream.on("change", () => {
+      watching = true;
+      clearOpenBetsCache();
+    });
+    // first event or 2s without an error = the stream is working
+    setTimeout(() => { if (changeStream) watching = true; }, 2000);
+    changeStream.on("error", (err) => {
+      if (watching || !/replica set/i.test(err?.message || "")) log("change stream stopped:", err?.message || err);
+      watching = false;
+      const stream = changeStream;
+      changeStream = null;
+      if (stream) stream.close().catch(() => {});
+      // standalone mongo will never have it: do not try again; any other error: try again in a minute
+      if (!/replica set/i.test(err?.message || "")) setTimeout(startWatching, 60000);
+      else changeStream = false;
+    });
+  } catch (err) {
+    log("change stream not available:", err?.message || err);
+    changeStream = false;
+  }
+};
+
+const loadOpenBets = async () => {
+  const cached = await client.get(OPEN_BETS_CACHE_KEY);
+  if (cached) {
+    try { return JSON.parse(cached); } catch (err) { /* read again below */ }
+  }
+  const openBets = await OpenBetsModel.find({ isDeclare: 0 }).select(OPEN_BET_FIELDS).lean();
+  await client.set(OPEN_BETS_CACHE_KEY, JSON.stringify(openBets), "EX", watching ? CACHE_SECONDS_WATCHED : CACHE_SECONDS_UNWATCHED);
+  return openBets;
+};
+
+const betLockKey = (openBetId) => `openBetMatcher:bet:${openBetId}`;
+const goodSinceKey = (openBetId) => `openBetMatcher:goodSince:${openBetId}`;
+const retryKey = (openBetId) => `openBetMatcher:retry:${openBetId}`;
+
+const log = (...args) => console.log("[openBetMatcher]", ...args);
+
+// odds of one betfair market, same url as checkLiveMatchOdds for match odds; null when not available / not open
+const fetchMarketOdds = async (betfairMarketId, settingData) => {
+  let oddsUrl = `${settingData.betfairCacheUrlByMarketId ?? ""}${betfairMarketId}`;
+  if (settingData.betfairSocketUrl && settingData.betfairSocketUrl != "") {
+    oddsUrl = `${settingData.betfairSocketUrl}v2/api/fetchMarketOdds?marketId=${betfairMarketId}`;
+  }
+  try {
+    const response = await axios.get(oddsUrl, { timeout: 3000 });
+    let oddsData = response?.data;
+    if (!oddsData || oddsData.error) return null;
+    oddsData = oddsData.data ? oddsData.data : oddsData;
+    const market = Array.isArray(oddsData) ? oddsData[0] : oddsData;
+    if (!market || market.status != "OPEN" || !Array.isArray(market.runners)) return null;
+    if (market.marketId && market.marketId != betfairMarketId) return null;
+    return market;
+  } catch (err) {
+    log(`odds fetch failed for ${betfairMarketId}:`, err?.message || err);
+    return null;
+  }
+};
+
+// live price the open bet would be matched with, when it is the same or better for the client
+const duePrice = (openBet, market) => {
+  const runner = market.runners.find((item) => String(item.selectionId) === String(openBet.selectionId));
+  if (!runner || !runner.ex) return null;
+  const odds = Number(openBet.odds);
+  if (!Number.isFinite(odds) || odds <= 0) return null;
+  const type = String(openBet.type).toUpperCase();
+  const best = type === "K" ? runner.ex.availableToLay?.[0] : runner.ex.availableToBack?.[0];
+  const price = Number(best?.price);
+  if (!Number.isFinite(price) || price <= 0) return null;
+  if (type === "L" && price >= odds) return price;
+  if (type === "K" && price <= odds) return price;
+  return null;
+};
+
+// calls the existing oddBetPlaced with the body the frontend sends for an open bet; returns its response body
+const placeOpenBet = async (openBet, user, price) => {
+  const req = {
+    body: {
+      marketId: openBet.marketId,
+      betfairMarketId: openBet.betfairMarketId,
+      eventId: Number(openBet.eventId),
+      selectionId: Number(openBet.selectionId),
+      amount: Number(openBet.amount),
+      odds: price,
+      run: 0,
+      type: String(openBet.type).toUpperCase(),
+      betFor: openBet.oddsType || "matchOdds",
+      oddsType: openBet.oddsType || "matchOdds",
+      isOpenBet: true,
+      openBetId: String(openBet._id),
+    },
+    loggedInUser: {
+      userId: String(user.userId),
+      userType: user.userType,
+      username: user.username,
+      name: user.name,
+      ownerId: user.ownerId,
+    },
+    headers: { "x-open-bet-matcher": "1" },
+    connection: {},
+    socket: {},
+  };
+  const res = {
+    statusCode: 200,
+    body: null,
+    status(code) { this.statusCode = code; return this; },
+    json(body) { this.body = body; return this; },
+    send(body) { this.body = body; return this; },
+  };
+  await BetController.oddBetPlaced(req, res);
+  return res.body || { error: true, message: "no response from oddBetPlaced" };
+};
+
+const tryOpenBet = async (openBet, user, price, online) => {
+  const id = String(openBet._id);
+
+  if (await client.get(retryKey(id))) return;
+
+  // online client: its frontend places the bet; step in only when the odds stay good and nothing happened
+  if (online) {
+    await client.set(goodSinceKey(id), Date.now(), "NX", "EX", 120);
+    const goodSince = Number(await client.get(goodSinceKey(id)));
+    if (Date.now() - goodSince < ONLINE_GRACE_MS) return;
+  }
+
+  const locked = await client.set(betLockKey(id), "1", "NX", "EX", BET_LOCK_SECONDS);
+  if (locked !== "OK") return;
+  try {
+    // the frontend (or another try) may have placed / cancelled it meanwhile
+    const stillOpen = await OpenBetsModel.exists({ _id: new ObjectId(id), userId: new ObjectId(String(openBet.userId)) });
+    if (!stillOpen) {
+      await clearOpenBetsCache(); // the cached list is old
+      return;
+    }
+
+    const result = await placeOpenBet(openBet, user, price);
+    if (result.error) {
+      log(`not placed ${id} (${user.username}, ${openBet.type} ${openBet.odds} @ ${price}): ${result.message}`);
+      await client.set(retryKey(id), "1", "PX", RETRY_AFTER_MS);
+    } else {
+      log(`placed ${id} (${user.username}, ${openBet.type} ${openBet.odds}, live ${price}, amount ${openBet.amount})`);
+      await Promise.all([client.del(goodSinceKey(id)), clearOpenBetsCache()]);
+    }
+  } catch (err) {
+    log(`error placing ${id}:`, err?.message || err);
+    await client.set(retryKey(id), "1", "PX", RETRY_AFTER_MS);
+  } finally {
+    await client.del(betLockKey(id));
+  }
+};
+
+// one user's due open bets one after another (oddBetPlaced works on the user's position / balance)
+const runUser = async (items, user, online) => {
+  for (const { openBet, price } of items) {
+    await tryOpenBet(openBet, user, price, online);
+  }
+};
+
+const matchOpenBets = async () => {
+  const runLock = await client.set(RUN_LOCK_KEY, "1", "NX", "EX", RUN_LOCK_SECONDS);
+  if (runLock !== "OK") return;
+
+  try {
+    startWatching();
+    const openBets = await loadOpenBets();
+    if (!openBets.length) return;
+
+    // isOpenBets of the setting only stops new open bets; ones already open are placed, as the frontend does
+    const settingData = (await getSettingData()) || {};
+
+    const byMarket = new Map();
+    openBets.forEach((openBet) => {
+      const key = openBet.betfairMarketId || openBet.marketId;
+      if (!byMarket.has(key)) byMarket.set(key, []);
+      byMarket.get(key).push(openBet);
+    });
+
+    // due open bets, with the live price they are matched at
+    const due = [];
+    await Promise.all(
+      [...byMarket.entries()].map(async ([betfairMarketId, marketBets]) => {
+        const market = await fetchMarketOdds(betfairMarketId, settingData);
+        marketBets.forEach((openBet) => {
+          const price = market ? duePrice(openBet, market) : null;
+          if (price) due.push({ openBet, price });
+          // the odds went away again: an online client gets the full grace time next time
+          else client.del(goodSinceKey(openBet._id)).catch(() => {});
+        });
+      })
+    );
+    if (!due.length) return;
+
+    const userIds = [...new Set(due.map(({ openBet }) => String(openBet.userId)))];
+    const [users, onlineIds] = await Promise.all([
+      // _id is the same as userId for every user, and only _id is indexed (userId is not)
+      UserModel.find({ _id: { $in: userIds.map((id) => new ObjectId(id)) } })
+        .select("userId userType username name ownerId")
+        .lean(),
+      getAllOnlineUsers(),
+    ]);
+    const userById = new Map(users.map((user) => [String(user.userId), user]));
+    const online = new Set((onlineIds || []).map(String));
+
+    const byUser = new Map();
+    due.forEach((item) => {
+      const userId = String(item.openBet.userId);
+      if (!userById.has(userId)) return;
+      if (!byUser.has(userId)) byUser.set(userId, []);
+      byUser.get(userId).push(item);
+    });
+
+    const jobs = [...byUser.entries()];
+    for (let index = 0; index < jobs.length; index += USERS_AT_ONCE) {
+      await Promise.allSettled(
+        jobs.slice(index, index + USERS_AT_ONCE).map(([userId, items]) =>
+          runUser(items, userById.get(userId), online.has(userId))
+        )
+      );
+    }
+  } catch (err) {
+    log("run error:", err?.message || err);
+  } finally {
+    await client.del(RUN_LOCK_KEY);
+  }
+};
+
+module.exports = {
+  matchOpenBets,
+  // exported for tests
+  duePrice,
+};

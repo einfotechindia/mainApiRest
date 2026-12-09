@@ -468,14 +468,22 @@ const parentFields = [
       },
     ];
 
+    // an index already there under another name (same keys) is skipped, and one index that can not be made
+    // (e.g. duplicate usernames for uq_username) does not stop the ones after it
     for (const index of neededIndexes) {
       const exists = existingIndexes.some(
-        (existing) => existing.name === index.options.name
+        (existing) =>
+          existing.name === index.options.name ||
+          JSON.stringify(existing.key) === JSON.stringify(index.key)
       );
 
       if (!exists) {
-        await UserModel.collection.createIndex(index.key, index.options);
-        console.log(`Index created: ${index.options.name}`);
+        try {
+          await UserModel.collection.createIndex(index.key, index.options);
+          console.log(`Index created: ${index.options.name}`);
+        } catch (err) {
+          console.error(`Index not created: ${index.options.name}: ${err.message}`);
+        }
       }
     }
   } catch (err) {
