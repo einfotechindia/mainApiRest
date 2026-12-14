@@ -18,9 +18,9 @@
 
 const { client } = require("./RedisHelper");
 
-const LOCK_TTL = 600; // 10 minutes max — auto-release if stuck
+const LOCK_TTL = 120;       // 2 minutes max
 const WAIT_TIMEOUT = 120000; // 2 minutes max wait
-const POLL_INTERVAL = 500; // check every 500ms
+const POLL_INTERVAL = 500;   // Check every 500ms
 
 /**
  * acquireDecisionLock — wait until market's previous decision completes
@@ -36,9 +36,12 @@ async function acquireDecisionLock(marketId) {
     // Try to acquire lock
     const result = await client.set(lockKey, token, "NX", "EX", LOCK_TTL);
 
+    
+
     if (result === "OK") {
       return { acquired: true, token, message: "Lock acquired" };
     }
+ 
 
     // Lock held by another decision — wait
     const elapsed = Date.now() - startTime;
@@ -53,6 +56,9 @@ async function acquireDecisionLock(marketId) {
     // Wait before retry
     await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL));
   }
+
+
+
 }
 
 /**

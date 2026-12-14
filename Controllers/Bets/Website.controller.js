@@ -3,7 +3,7 @@ const {
   returnResponse,
 } = require("../../Helpers/ResponseMapper");
 const { client } = require("../../Helpers/RedisHelper");
-const { getUserIdByUsername , gettingDirectUserByUserId } = require("../../Helpers/UsersUtils");
+const { getUserIdByUsername, gettingDirectUserByUserId } = require("../../Helpers/UsersUtils");
 const { ObjectId } = require("mongodb");
 const Joi = require("joi");
 const { siteSetting, bonusArray } = require("../../Common/Constants");
@@ -184,7 +184,7 @@ const updateDomain = async (req, res) => {
     }
     let updateData = bodyData;
     delete updateData.domainId
-    
+
     let update = await DomainModel.updateOne(updateWhere, {
       $set: updateData,
     });
@@ -194,10 +194,10 @@ const updateDomain = async (req, res) => {
     }
 
     emitToAllActiveUsers("domainSetting", {
-      isCall : true,
+      isCall: true,
     })
 
-   
+
     return SendResponse(res, "success", `Domain Updated Successfully`);
   } else {
     return SendResponse(
@@ -205,6 +205,114 @@ const updateDomain = async (req, res) => {
       "error",
       `only owner or subowner authorised to update domain setting`
     );
+  }
+};
+
+// Operating panel /app/website: the same banners / user notification / client notification for many domains at once
+// (one domain at a time from /app/editWebsite before). Owner and staff (route: isOwnerAndStaff).
+// body: { domainIds: [...],
+//         banners?: [{ name, priority, image, isMobile }], bannerMode?: "replace" | "add",
+//         userNotification?: string, clientNotification?: string }
+// Only the parts that are sent are changed; every other setting of the domains stays as it is.
+// Each domain's redis copy is written again from the database and every user gets "domainSetting", like updateDomain.
+const BULK_DOMAIN_LIMIT = 500;
+const bulkUpdateDomains = async (req, res) => {
+  try {
+    const bodyData = req.body || {};
+
+    const domainIds = [...new Set((Array.isArray(bodyData.domainIds) ? bodyData.domainIds : []).map(String))];
+    if (!domainIds.length) {
+      return SendResponse(res, "error", "select at least one domain");
+    }
+    if (domainIds.length > BULK_DOMAIN_LIMIT) {
+      return SendResponse(res, "error", `maximum ${BULK_DOMAIN_LIMIT} domains at once`);
+    }
+    if (!domainIds.every((id) => ObjectId.isValid(id))) {
+      return SendResponse(res, "error", "domainIds are not valid");
+    }
+
+    const hasBanners = bodyData.banners !== undefined;
+    const hasUserNotification = bodyData.userNotification !== undefined;
+    const hasClientNotification = bodyData.clientNotification !== undefined;
+    if (!hasBanners && !hasUserNotification && !hasClientNotification) {
+      return SendResponse(res, "error", "nothing to update: send banners, userNotification or clientNotification");
+    }
+
+    // banners: the same shape the edit page saves
+    let banners = [];
+    const bannerMode = bodyData.bannerMode === "add" ? "add" : "replace";
+    if (hasBanners) {
+      if (!Array.isArray(bodyData.banners)) {
+        return SendResponse(res, "error", "banners must be a list");
+      }
+      for (let index = 0; index < bodyData.banners.length; index++) {
+        const item = bodyData.banners[index] || {};
+        const image = typeof item.image === "string" ? item.image.trim() : "";
+        if (!image) {
+          return SendResponse(res, "error", `banner ${index + 1}: image is required`);
+        }
+        banners.push({
+          name: typeof item.name === "string" ? item.name : "",
+          priority: Number.isFinite(Number(item.priority)) ? Number(item.priority) : 0,
+          image,
+          isMobile: item.isMobile === true || item.isMobile === "true",
+        });
+      }
+      if (bannerMode === "add" && !banners.length) {
+        return SendResponse(res, "error", "add at least one banner");
+      }
+    }
+    if (hasUserNotification && typeof bodyData.userNotification !== "string") {
+      return SendResponse(res, "error", "userNotification must be text");
+    }
+    if (hasClientNotification && typeof bodyData.clientNotification !== "string") {
+      return SendResponse(res, "error", "clientNotification must be text");
+    }
+
+    const objectIds = domainIds.map((id) => new ObjectId(id));
+    const domains = await DomainModel.find({ _id: { $in: objectIds } }).select("_id domainName banner").lean();
+    if (domains.length !== domainIds.length) {
+      const found = new Set(domains.map((domain) => String(domain._id)));
+      const missing = domainIds.filter((id) => !found.has(id));
+      return SendResponse(res, "error", `domain not found: ${missing.join(", ")}`);
+    }
+
+    const operations = domains.map((domain) => {
+      const set = {};
+      if (hasBanners) {
+        set.banner = bannerMode === "add"
+          ? [...(Array.isArray(domain.banner) ? domain.banner : []), ...banners]
+          : banners;
+      }
+      if (hasUserNotification) set.userNotification = bodyData.userNotification;
+      if (hasClientNotification) set.clientNotification = bodyData.clientNotification;
+      return { updateOne: { filter: { _id: domain._id }, update: { $set: set } } };
+    });
+    await DomainModel.bulkWrite(operations, { ordered: false });
+
+    // redis copy of each domain from the database (same document domainSettingByDomainName caches)
+    const updatedDomains = await DomainModel.find({ _id: { $in: objectIds } });
+    await Promise.all(
+      updatedDomains
+        .filter((domain) => domain.domainUrl)
+        .map((domain) => client.set(domain.domainUrl, JSON.stringify(domain)))
+    );
+
+    emitToAllActiveUsers("domainSetting", {
+      isCall: true,
+    });
+
+    const updated = [];
+    if (hasBanners) updated.push(bannerMode === "add" ? `${banners.length} banner(s) added` : `banners replaced (${banners.length})`);
+    if (hasUserNotification) updated.push("user notification");
+    if (hasClientNotification) updated.push("client notification");
+    return SendResponse(res, "success", `${domains.length} domain(s) updated: ${updated.join(", ")}`, {
+      count: domains.length,
+      domains: domains.map((domain) => ({ domainId: domain._id, domainName: domain.domainName })),
+    });
+  } catch (error) {
+    console.error("bulkUpdateDomains error:", error);
+    return SendResponse(res, "error", "bulk update failed, please try again");
   }
 };
 
@@ -251,16 +359,16 @@ const domainSettingByDomainName = async (req, res) => {
       domain = hostData;
     }
   }
-  
+
   let domainUrl = domain;
   let domainData = {};
- 
-    domainData = await client.get(domainUrl);
-    if (domainData) {
-      domainData = JSON.parse(domainData);
-    }
-  
-  
+
+  domainData = await client.get(domainUrl);
+  if (domainData) {
+    domainData = JSON.parse(domainData);
+  }
+
+
   if (!domainData) {
     domainData = await DomainModel.findOne({
       domainUrl: domainUrl + "",
@@ -296,7 +404,7 @@ const depositReq = async (req, res) => {
   const JoiSchema = Joi.object({
     amount: Joi.number().required(),
     utrNo: Joi.number().required(),
-    paymentTypeId : Joi.required()
+    paymentTypeId: Joi.required()
   }).options({ abortEarly: true, allowUnknown: true });
   const { error } = JoiSchema.validate(bodyData);
   if (error) {
@@ -357,7 +465,7 @@ const depositReq = async (req, res) => {
     username: userData.username,
     screenShotImg: screenShotImg,
     ip: clientIp,
-    paymentTypeId : bodyData.paymentTypeId ? bodyData.paymentTypeId : null,
+    paymentTypeId: bodyData.paymentTypeId ? bodyData.paymentTypeId : null,
     accountMethod: bodyData.accountMethod ? bodyData.accountMethod : "account",
   };
 
@@ -765,7 +873,7 @@ const getDepositWithdrawList = async (req, res) => {
       userId: new ObjectId(userId),
     };
   }
-  
+
   if (bodyData.status) {
     whereObj.status = bodyData.status;
   }
@@ -830,9 +938,6 @@ const allUserTypePasswordUpdate = async (req, res) => {
   const userId = loggedUserData.userId;
   const userType = loggedUserData.userType;
 
-
-  _dx("stop")
-
   if (userType !== "owner") {
     return SendResponse(
       res,
@@ -840,6 +945,32 @@ const allUserTypePasswordUpdate = async (req, res) => {
       `You are not authorized to change passwords.`
     );
   }
+
+
+  if (!bodyData.password) {
+    return SendResponse(
+      res,
+      "error",
+      "delete password is required please try again later",
+      {
+        isPasswordRequired: true,
+      }
+    );
+  }
+
+  if (bodyData.password != process.env.BETS_DECISON_REPEAT_PASSWORD) {
+    return SendResponse(
+      res,
+      "error",
+      "bets decision repeat password is wrong please try again later"
+    )
+  }
+
+
+
+
+
+
 
   let userWhere = await whereHelper(loggedUserData);
   let bulkUpdateArray = [];
@@ -858,8 +989,6 @@ const allUserTypePasswordUpdate = async (req, res) => {
   const promises = findUsersList.map((userData, key) => {
     return new Promise(async (resolve, reject) => {
       try {
-
-
         let newPassword = Math.floor(Math.random() * 1000000).toString();
         let otp = Math.floor(Math.random() * 1000000);
         let hashedPassword = await bcrypt.hash(newPassword, 10);
@@ -1065,7 +1194,7 @@ const mergeCoins = async (req, res) => {
 const updateSetting = async (req, res) => {
   try {
     let bodyData = req.body;
-   const loggedUserData = req.loggedInUser;
+    const loggedUserData = req.loggedInUser;
     let settingData = await SettingModel.find();
     let update = {};
     if (settingData.length == 0) {
@@ -1105,13 +1234,13 @@ const getSetting = async (req, res) => {
 const mergeLedger = async (req, res) => {
   try {
 
-      const loggedUserData = req.loggedInUser;
-      const userType = loggedUserData.userType;
-      if (userType !== "owner") {
-        return SendResponse(res, "error", `You are not authorized to merge Ledger`);
-      }
-    
-    
+    const loggedUserData = req.loggedInUser;
+    const userType = loggedUserData.userType;
+    if (userType !== "owner") {
+      return SendResponse(res, "error", `You are not authorized to merge Ledger`);
+    }
+
+
     const bodyData = req.body;
     let where = {
       isDeleted: { $in: [0, false] },
@@ -1185,13 +1314,13 @@ const mergeLedger = async (req, res) => {
 const mergeTransaction = async (req, res) => {
   try {
 
-  const loggedUserData = req.loggedInUser;
-  const userType = loggedUserData.userType;
-  if (userType !== "owner") {
-    return SendResponse(res, "error", `You are not authorized to mergeTransaction`);
-  }
-    
-    
+    const loggedUserData = req.loggedInUser;
+    const userType = loggedUserData.userType;
+    if (userType !== "owner") {
+      return SendResponse(res, "error", `You are not authorized to mergeTransaction`);
+    }
+
+
     let bodyData = req.body;
     let where = {};
     if (bodyData.userType) {
@@ -1251,7 +1380,7 @@ const mergeTransaction = async (req, res) => {
       }
 
 
-      
+
 
       if (statementAllData.length) {
         await StatementModel.insertMany(statementAllData, { ordered: false });
@@ -1960,7 +2089,7 @@ const registerClient = async (req, res) => {
     }
 
 
-   // _dx(websiteData , "websiteData")
+    // _dx(websiteData , "websiteData")
 
 
     if (!websiteData.isRegister) {
@@ -1993,8 +2122,8 @@ const registerClient = async (req, res) => {
       if (checkOtp || clientOtpByPhoneNo == otp) {
         errorReturn = true
       }
-         
-       
+
+
       if (!errorReturn) {
         return SendResponse(
           res,
@@ -2021,15 +2150,15 @@ const registerClient = async (req, res) => {
     let checkFormattedUsername = formattedUsername.toUpperCase()
     let [checkUsername, userCountMobile] = await Promise.all([
       UserModel.countDocuments({
-          checkUsername: checkFormattedUsername,
+        checkUsername: checkFormattedUsername,
       }),
       UserModel.countDocuments({
-      mobile: mobileNo
+        mobile: mobileNo
       })
     ])
 
     if (checkUsername > 0) {
-      return SendResponse(res, "error", `Username - ${checkFormattedUsername} already Exists`); 
+      return SendResponse(res, "error", `Username - ${checkFormattedUsername} already Exists`);
     }
 
     // mobileNo = String(mobileNo).trim();
@@ -2037,9 +2166,9 @@ const registerClient = async (req, res) => {
     // if (!mobileRegex.test(mobileNo)) {
     //   return SendResponse(res, "error", `Please enter a valid 10-digit mobile number`);
     // }
-    
+
     if (userCountMobile != 0) {
-      return SendResponse(res, "error", `"mobile no already exists`); 
+      return SendResponse(res, "error", `"mobile no already exists`);
     }
 
     let subagentId = null
@@ -2047,8 +2176,8 @@ const registerClient = async (req, res) => {
     if (bodyData.referralCode && bodyData.referralCode != "") {
       referralCode = bodyData.referralCode
       let newAgentAssignId = null
-      let [subagentData, refferUserData , reffrelData] = await Promise.all([
-        SubAgentModel.findOne({referralCode : referralCode}),
+      let [subagentData, refferUserData, reffrelData] = await Promise.all([
+        SubAgentModel.findOne({ referralCode: referralCode }),
         UserModel.findOne({ referral: referralCode }),
         MlmChainListModel.findOne({ referral: referralCode })
       ])
@@ -2058,10 +2187,10 @@ const registerClient = async (req, res) => {
         subagentId = new ObjectId(subagentData._id)
         subagentReferralCode = bodyData.referralCode
       }
-       if (refferUserData && refferUserData != null && refferUserData.agentId) {
+      if (refferUserData && refferUserData != null && refferUserData.agentId) {
         newAgentAssignId = new ObjectId(refferUserData.agentId)
-       }
-      
+      }
+
       if (reffrelData) {
         let userIdRefrel = reffrelData.userId
         let reffrerUserData = await UserModel.findOne({
@@ -2085,7 +2214,7 @@ const registerClient = async (req, res) => {
     }
 
 
-   // _dx(agentData)
+    // _dx(agentData)
 
     const objectData = {
       parentId: assignAgentId,
@@ -2111,7 +2240,7 @@ const registerClient = async (req, res) => {
       isDirect: true,
       isPasswordChanged: true,
     };
-    
+
     const userRes = await UserCreate(objectData, agentData);
     let clientId = null
     if (userRes && userRes.data) {
@@ -2124,14 +2253,14 @@ const registerClient = async (req, res) => {
         subagentReferralCode: subagentReferralCode,
       }
       let updateUser = await UserModel.updateOne({
-        _id : clientId
+        _id: clientId
       }, {
-        $set : updateObj
+        $set: updateObj
       })
     }
-    
 
-    if (bodyData.referralCode && bodyData.referralCode!=null) {
+
+    if (bodyData.referralCode && bodyData.referralCode != null) {
       let registerData = await registerClientReferral(
         bodyData.referralCode,
         bodyData.username
@@ -2140,7 +2269,7 @@ const registerClient = async (req, res) => {
 
 
     if (signupBonusValue != 0) {
-      let depositCoins = signupBonusValue 
+      let depositCoins = signupBonusValue
       let depositremarks = `signupBonus`;
       const updateCoins = await UpdateUserCoins(
         depositCoins,
@@ -2363,7 +2492,7 @@ const updateExposureOfUser = async (req, res) => {
       const errorMessages = error.details.map((detail) => detail.message);
       return SendResponse(res, "error", "Failed In validation", errorMessages);
     }
-    
+
     let username = bodyData.username;
     let userData = await getUserIdByUsername(username);
     if (userData.status != "success") {
@@ -2374,14 +2503,12 @@ const updateExposureOfUser = async (req, res) => {
     let totalUserCoins = await getUserCoinsByTransactionTable(userId);
 
 
-   _d(totalUserCoins, "totalUserCoins")
-    
 
     let updateCoins = totalUserCoins?.totalCoins ? totalUserCoins.totalCoins : 0
     if (updateCoins < 0) {
       updateCoins = -1 * updateCoins
     } else {
-      updateCoins = 0 
+      updateCoins = 0
     }
 
     if (updateCoins > 0) {
@@ -2400,16 +2527,14 @@ const updateExposureOfUser = async (req, res) => {
         userId: new ObjectId(userId),
         amount: updateCoins,
         userRemark: "exposure update by admin",
+        userType: "client"
       }
 
 
-      
-
-      await StatementModel.create(statement);
-      await TransactionLogModel.create(insertTransactionLog);
-
-
-      
+      await Promise.all([
+        StatementModel.create(statement),
+        TransactionLogModel.create(insertTransactionLog)
+      ]);
     }
 
     await updateCoinsTbl(userId, userType);
@@ -2422,18 +2547,18 @@ const updateExposureOfUser = async (req, res) => {
 
 const updateInternationalCasinoGamesInDatabase = async (req, res) => {
   try {
-    const hitUrl = "https://kinr.intcasino.club/gapCasino/getGapCasinoList";
+    const hitUrl = process.env.INTERNATIONAL_GAME_LIST ? process.env.INTERNATIONAL_GAME_LIST : "https://kinr.intcasino.club/gapCasino/getGapCasinoList";
     const payLoad = {
       operatorId: process.env.OPERATOR_ID,
     };
-    const response = await axios.post(hitUrl, payLoad); 
+    const response = await axios.post(hitUrl, payLoad);
     if (response.data && response.data.data) {
       const casinoGames = response.data.data;
       const insertArray = casinoGames.map((casinoData) => {
         delete casinoData._id;
         return casinoData;
       });
-    
+
       await internationalCasinoList.deleteMany();
       const inserted = await internationalCasinoList.insertMany(insertArray);
 
@@ -2921,7 +3046,7 @@ const fillNegativeCoinsToUser = async (req, res) => {
 
 const deleteAllUserData = async (req, res) => {
   try {
-    
+
 
   } catch (error) { console.log(error) }
 
@@ -3293,7 +3418,7 @@ const deleteUserData = async (req, res) => {
     //PlayModel.deleteMany(deleteWhere),
     // fancyBetListModel.deleteMany(deleteWhere),
     // profitLossModel.deleteMany(deleteWhere),
-   //crickTransaction.deleteMany(deleteWhere)
+    //crickTransaction.deleteMany(deleteWhere)
   ])
 
 
@@ -3464,7 +3589,7 @@ async function missingShareDoc(req, res) {
               { upsert: true }
             );
 
-          //  _d(updateUser, "ddd")
+            //  _d(updateUser, "ddd")
           }
         }
       })
@@ -4308,8 +4433,8 @@ const getWhatsAppOtp = async (req, res) => {
     await client.setex(otpCooldownKey, cooldown, "locked");
 
     let status = returnData.status ? "success" : "error"
-    
-    return SendResponse(res, status , "" ,returnData);
+
+    return SendResponse(res, status, "", returnData);
   } catch (err) {
     console.error("Unexpected OTP Error:", err);
     return SendResponse(res, "error", "An unexpected error occurred. Please try again.");
@@ -4390,39 +4515,39 @@ const sendMessageotpByMessageApi = async (numbers, otp, isForget = false) => {
     }
 
     try {
-       numbers = removeCountryCode(String(numbers))
-    const response = await axios.post(
-      "https://cpaas.messagecentral.com/verification/v3/send",
-      null,
-      {
-        params: {
-          countryCode: "91",
-          customerId: "C-902427E4C0DC4CC",
-          flowType: "SMS",
-          mobileNumber: String(numbers),
-          otpLength: 6,
-        },
-        headers: {
-          Accept: "*/*",
-          authToken: "eyJhbGciOiJIUzUxMiJ9.eyJzdWIiOiJDLTkwMjQyN0U0QzBEQzRDQyIsImlhdCI6MTc4NzgzNDA0MCwiZXhwIjoxOTQ1NTE0MDQwfQ.yrybxF5JBHYa5uyEBABTpoYOFvnrUfegu0fadQvtNo0mRp1UI2ufJL-NdlVfDF1DCrpOdzM7a4bHpYUGhePWoQ",
-        },
-        timeout: 10000,
+      numbers = removeCountryCode(String(numbers))
+      const response = await axios.post(
+        "https://cpaas.messagecentral.com/verification/v3/send",
+        null,
+        {
+          params: {
+            countryCode: "91",
+            customerId: "C-902427E4C0DC4CC",
+            flowType: "SMS",
+            mobileNumber: String(numbers),
+            otpLength: 6,
+          },
+          headers: {
+            Accept: "*/*",
+            authToken: "eyJhbGciOiJIUzUxMiJ9.eyJzdWIiOiJDLTkwMjQyN0U0QzBEQzRDQyIsImlhdCI6MTc4NzgzNDA0MCwiZXhwIjoxOTQ1NTE0MDQwfQ.yrybxF5JBHYa5uyEBABTpoYOFvnrUfegu0fadQvtNo0mRp1UI2ufJL-NdlVfDF1DCrpOdzM7a4bHpYUGhePWoQ",
+          },
+          timeout: 10000,
+        }
+      );
+
+      if (response && response.data) {
+        returnData.data = response.data
+        returnData.status = response.data.message == "SUCCESS" ? true : false
       }
-    );
-  
-    if (response && response.data) {
-      returnData.data = response.data
-      returnData.status = response.data.message == "SUCCESS" ? true : false
-    }
-  
-    await client.set(`verificationId_${numbers}` , response?.data?.data?.verificationId)
-  
+
+      await client.set(`verificationId_${numbers}`, response?.data?.data?.verificationId)
+
     } catch (e) {
-      console.log(e.message , "sendMessageotpByMessageApi errro")
+      console.log(e.message, "sendMessageotpByMessageApi errro")
     }
-    
+
     return returnData
-  
+
   } catch (error) {
     console.error("❌ Error sending WhatsApp message:", error.message);
   }
@@ -4434,21 +4559,21 @@ const verifyOtpByMessageCentral = async (numbers, otp) => {
   numbers = removeCountryCode(String(numbers))
   let verificationId = await client.get(`verificationId_${numbers}`)
   const responsefinal = await axios.get(
-        "https://cpaas.messagecentral.com/verification/v3/validateOtp",
-        {
-          params: {
-          countryCode: "91",
-          customerId: "C-902427E4C0DC4CC",
-          flowType: "SMS",
-          mobileNumber: String(numbers),
-          verificationId: String(verificationId),
-          code : Number(otp),
-        },
-          headers: {
-            Accept: "*/*",
-            authToken: "eyJhbGciOiJIUzUxMiJ9.eyJzdWIiOiJDLTkwMjQyN0U0QzBEQzRDQyIsImlhdCI6MTc4NzgzNDA0MCwiZXhwIjoxOTQ1NTE0MDQwfQ.yrybxF5JBHYa5uyEBABTpoYOFvnrUfegu0fadQvtNo0mRp1UI2ufJL-NdlVfDF1DCrpOdzM7a4bHpYUGhePWoQ",
-          },
-        }
+    "https://cpaas.messagecentral.com/verification/v3/validateOtp",
+    {
+      params: {
+        countryCode: "91",
+        customerId: "C-902427E4C0DC4CC",
+        flowType: "SMS",
+        mobileNumber: String(numbers),
+        verificationId: String(verificationId),
+        code: Number(otp),
+      },
+      headers: {
+        Accept: "*/*",
+        authToken: "eyJhbGciOiJIUzUxMiJ9.eyJzdWIiOiJDLTkwMjQyN0U0QzBEQzRDQyIsImlhdCI6MTc4NzgzNDA0MCwiZXhwIjoxOTQ1NTE0MDQwfQ.yrybxF5JBHYa5uyEBABTpoYOFvnrUfegu0fadQvtNo0mRp1UI2ufJL-NdlVfDF1DCrpOdzM7a4bHpYUGhePWoQ",
+      },
+    }
   );
   let returnData = false
   if (responsefinal && responsefinal.data && responsefinal.data.message == "SUCCESS") {
@@ -4914,7 +5039,9 @@ const countPlayCountBymarketId = async (req, res) => {
   try {
     const { marketId } = req.body;
     const pipeline = [];
+
     if (marketId) {
+
       pipeline.push({
         $match: { marketId: marketId },
       });
@@ -4949,6 +5076,7 @@ const countPlayCountBymarketId = async (req, res) => {
         },
       }
     );
+
     const resData = await PlayModel.aggregate(pipeline);
     const duplicateIds = resData.flatMap(item => item.duplicateIds);
     if (duplicateIds.length === 0) {
@@ -4959,7 +5087,7 @@ const countPlayCountBymarketId = async (req, res) => {
       });
     }
     let deleteResult = {}
-     deleteResult = await PlayModel.deleteMany({
+    deleteResult = await PlayModel.deleteMany({
       _id: { $in: duplicateIds }
     });
     return SendResponse(
@@ -4979,7 +5107,7 @@ const countPlayCountBymarketId = async (req, res) => {
 };
 
 
-const sameBetsAtSameTime = async (req, res) => {  
+const sameBetsAtSameTime = async (req, res) => {
   try {
     const { marketId } = req.body;
 
@@ -4990,51 +5118,51 @@ const sameBetsAtSameTime = async (req, res) => {
       });
     }
 
-   const resData = await oddsBetsModel.aggregate([
-  {
-    $match: {
-      marketId: marketId,
-    },
-  },
-  {
-    $group: {
-      _id: {
-        userId: "$userId",
-        marketId: "$marketId",
-        createdAt: "$createdAt",
+    const resData = await oddsBetsModel.aggregate([
+      {
+        $match: {
+          marketId: marketId,
+        },
       },
-      userCount: { $sum: 1 },
-      allIds: { $push: "$_id" },
-      userInfo: { $first: "$userInfo" },
-    },
-  },
-  {
-    $match: {
-      userCount: { $gt: 1 },
-    },
-  },
-  {
-    $project: {
-      _id: 0,
-      userId: "$_id.userId",
-      marketId: "$_id.marketId",
-      createdAt: "$_id.createdAt",
-      userCount: 1,
-      userInfo: 1,
-      duplicateIds: {
-        $slice: ["$allIds", 1, { $subtract: ["$userCount", 1] }],
+      {
+        $group: {
+          _id: {
+            userId: "$userId",
+            marketId: "$marketId",
+            createdAt: "$createdAt",
+          },
+          userCount: { $sum: 1 },
+          allIds: { $push: "$_id" },
+          userInfo: { $first: "$userInfo" },
+        },
       },
-    },
-  },
-   ]);
-    
-    
-  return SendResponse(
-    res,
-    "success",
-    "Duplicate bets found",
-    resData
-  );
+      {
+        $match: {
+          userCount: { $gt: 1 },
+        },
+      },
+      {
+        $project: {
+          _id: 0,
+          userId: "$_id.userId",
+          marketId: "$_id.marketId",
+          createdAt: "$_id.createdAt",
+          userCount: 1,
+          userInfo: 1,
+          duplicateIds: {
+            $slice: ["$allIds", 1, { $subtract: ["$userCount", 1] }],
+          },
+        },
+      },
+    ]);
+
+
+    return SendResponse(
+      res,
+      "success",
+      "Duplicate bets found",
+      resData
+    );
 
 
 
@@ -5047,14 +5175,14 @@ const sameBetsAtSameTime = async (req, res) => {
     });
   }
 
-  
-};  
+
+};
 
 
-const removeDuplicateUsersAndGetReport = async (req,res) => {
+const removeDuplicateUsersAndGetReport = async (req, res) => {
   try {
     let bodyData = req.body;
-    if(!bodyData.userType){
+    if (!bodyData.userType) {
       return SendResponse(res, "error", "userType is required");
     }
     const userType = bodyData.userType;
@@ -5740,7 +5868,7 @@ const userExposureList = async (req, res) => {
   const loggedUserData = req.loggedInUser;
   let where = await whereHelper(loggedUserData, {
     exposure: { $lt: 0 },
-    userType : "client"
+    userType: "client"
   });
   let exposerList = await UserModel.find(where, {
     exposure: 1,
@@ -5749,7 +5877,7 @@ const userExposureList = async (req, res) => {
     coins: 1,
     name: 1,
     totalProfitLoss: 1,
-    creatorShareData:1
+    creatorShareData: 1
   });
   return SendResponse(res, "success", "", exposerList);
 };
@@ -5844,36 +5972,36 @@ const cancelWithdrawReqByclient = async (req, res) => {
   }
 
   let status = "cancel";
-  let remark =  `cancel by client ${loggedUserData.username} (${loggedUserData.name})`
-    let updateRes = {
-      status: status,
-      approverDetails: {
-        name: loggedUserData.name,
-        username: loggedUserData.username,
-        userType: loggedUserData.userType,
-      },
-      approveUserId: loggedUserData.userId,
-      remark: remark,
-    };
+  let remark = `cancel by client ${loggedUserData.username} (${loggedUserData.name})`
+  let updateRes = {
+    status: status,
+    approverDetails: {
+      name: loggedUserData.name,
+      username: loggedUserData.username,
+      userType: loggedUserData.userType,
+    },
+    approveUserId: loggedUserData.userId,
+    remark: remark,
+  };
 
-  
-   if (status == "cancel") {
-        let parentData = await UserModel.find({ userId: reqData.creatorId });
-        const coins = reqData.amount;
-        const updateCoins = await UpdateUserCoins(
-          coins,
-          reqData.userId,
-          parentData,
-          remark
-        );
-   }
-  
-  
- 
-    await DepositWithdrawModel.updateOne(
-      { _id: reqData._id },
-      { $set: updateRes }
+
+  if (status == "cancel") {
+    let parentData = await UserModel.find({ userId: reqData.creatorId });
+    const coins = reqData.amount;
+    const updateCoins = await UpdateUserCoins(
+      coins,
+      reqData.userId,
+      parentData,
+      remark
     );
+  }
+
+
+
+  await DepositWithdrawModel.updateOne(
+    { _id: reqData._id },
+    { $set: updateRes }
+  );
   if (res) {
     return SendResponse(
       res,
@@ -6151,29 +6279,29 @@ const checkInternationTransactionFromTransactionId = async (req, res) => {
     let userCoinsData = {}
 
     if (bodyData && bodyData.username) {
-        const username = bodyData?.username;
-          userData = await UserModel.findOne({
-          $or: [
-            { username: username },
-            { checkUsername: username?.toUpperCase() }
-          ]
-        }).lean();
+      const username = bodyData?.username;
+      userData = await UserModel.findOne({
+        $or: [
+          { username: username },
+          { checkUsername: username?.toUpperCase() }
+        ]
+      }).lean();
 
-          if (!userData) {
-            return SendResponse(
-              res,
-              "error",
-              "userNotFound"
-            );
-          }
-
-           userCoinsData = await GetUserCoins(
-            userData._id,
-            "client"
-          ); 
+      if (!userData) {
+        return SendResponse(
+          res,
+          "error",
+          "userNotFound"
+        );
       }
-    
-    
+
+      userCoinsData = await GetUserCoins(
+        userData._id,
+        "client"
+      );
+    }
+
+
 
 
     while (true) {
@@ -6191,11 +6319,11 @@ const checkInternationTransactionFromTransactionId = async (req, res) => {
       }
 
       if (userData._id) {
-              betQuery.clientId  = new ObjectId(userData._id)
+        betQuery.clientId = new ObjectId(userData._id)
       }
-        
-      
-      
+
+
+
 
       const bets = await InternationalCasinoBetsModel
         .find(
@@ -6600,42 +6728,42 @@ const getInternationCoinMultiplierList = async (req, res) => {
   try {
     const { type, data } = req.body || {};
 
-        const resultData = await internationalCasinoList.aggregate([
-        {
-          $match: {
-            coinMultiplier: { $gt: 0 }
-          }
-        },
-        {
-          $group: {
-            _id: {
-              providerName: "$providerName",
-              subProviderName: "$subProviderName",
-              coinMultiplier: "$coinMultiplier"
-            }
-          }
-        },
-        {
-          $project: {
-            _id: 0,
-            providerName: "$_id.providerName",
-            subProviderName: "$_id.subProviderName",
-            coinMultiplier: "$_id.coinMultiplier"
+    const resultData = await internationalCasinoList.aggregate([
+      {
+        $match: {
+          coinMultiplier: { $gt: 0 }
+        }
+      },
+      {
+        $group: {
+          _id: {
+            providerName: "$providerName",
+            subProviderName: "$subProviderName",
+            coinMultiplier: "$coinMultiplier"
           }
         }
-      ]);
+      },
+      {
+        $project: {
+          _id: 0,
+          providerName: "$_id.providerName",
+          subProviderName: "$_id.subProviderName",
+          coinMultiplier: "$_id.coinMultiplier"
+        }
+      }
+    ]);
 
 
-    
+
     return SendResponse(
-       res,
+      res,
       "success",
       "International coin multiplier get successfully",
       resultData,
     );
 
 
- 
+
   } catch (error) {
     console.error(
       "updateInternationCoinMultiplier error:",
@@ -6657,17 +6785,17 @@ const resetOtp = async (req, res) => {
   const userId = new ObjectId(bodyData.userId);
   const userType = bodyData.userType;
   let userWhere = await whereHelper(loggedUserData, {
-    userId : userId
+    userId: userId
   });
-  
+
   let otp = Math.floor(Math.random() * 1000000);
   let updateData = await UserModel.updateOne(userWhere, { otp: otp });
-  
-   return SendResponse(
-      res,
-      "success",
-      `update otp is successfull`
-    );
+
+  return SendResponse(
+    res,
+    "success",
+    `update otp is successfull`
+  );
 };
 
 
@@ -6893,42 +7021,42 @@ const allProfitLossCommHistory = async (req, res) => {
     }).filter(Boolean);
 
     // Only clients for winning/losing rankings
-  // Calculate combined amount
-const clientResults = allUserData
-  .filter(item => item.userData.userType === "client")
-  .map(item => ({
-    id: item._id,
-    name: item.userData.name,
-    username: item.userData.username,
-    amount:
-      (item.userLedgerAmountWithutComm || 0) +
-      (item.totalCommOfClient || 0),
-  }));
+    // Calculate combined amount
+    const clientResults = allUserData
+      .filter(item => item.userData.userType === "client")
+      .map(item => ({
+        id: item._id,
+        name: item.userData.name,
+        username: item.userData.username,
+        amount:
+          (item.userLedgerAmountWithutComm || 0) +
+          (item.totalCommOfClient || 0),
+      }));
 
-// Top 10 Winning Clients
-const topWinningClients = [...clientResults]
-  .filter(item => item.amount > 0)
-  .sort((a, b) => b.amount - a.amount)
-  .slice(0, 10)
-  .map(({ id, name, username, amount }) => ({
-    id,
-    name,
-    username,
-    winning: amount,
-  }));
+    // Top 10 Winning Clients
+    const topWinningClients = [...clientResults]
+      .filter(item => item.amount > 0)
+      .sort((a, b) => b.amount - a.amount)
+      .slice(0, 10)
+      .map(({ id, name, username, amount }) => ({
+        id,
+        name,
+        username,
+        winning: amount,
+      }));
 
-// Top 10 Losing Clients
-const topLosingClients = [...clientResults]
-  .filter(item => item.amount < 0)
-  .sort((a, b) => a.amount - b.amount)
-  .slice(0, 10)
-  .map(({ id, name, username, amount }) => ({
-    id,
-    name,
-    username,
-    losing: Math.abs(amount),
-  }));
-    
+    // Top 10 Losing Clients
+    const topLosingClients = [...clientResults]
+      .filter(item => item.amount < 0)
+      .sort((a, b) => a.amount - b.amount)
+      .slice(0, 10)
+      .map(({ id, name, username, amount }) => ({
+        id,
+        name,
+        username,
+        losing: Math.abs(amount),
+      }));
+
 
     return SendResponse(
       res,
@@ -7057,35 +7185,35 @@ const clientHistory = async (req, res) => {
                 _id: null,
 
                 totalDeposit: {
-                        $sum: {
-                          $cond: [
-                            {
-                              $and: [
-                                { $eq: ["$transactionType", "depositWithdraw"] },
-                                { $gt: ["$amount", 0] }
-                              ]
-                            },
-                            "$amount",
-                            0
-                          ]
-                        }
+                  $sum: {
+                    $cond: [
+                      {
+                        $and: [
+                          { $eq: ["$transactionType", "depositWithdraw"] },
+                          { $gt: ["$amount", 0] }
+                        ]
                       },
+                      "$amount",
+                      0
+                    ]
+                  }
+                },
 
-                      totalWithdraw: {
-                        $sum: {
-                          $cond: [
-                            {
-                              $and: [
-                                { $eq: ["$transactionType", "depositWithdraw"] },
-                                { $lt: ["$amount", 0] }
-                              ]
-                            },
-                            { $abs: "$amount" },
-                            0
-                          ]
-                        }
+                totalWithdraw: {
+                  $sum: {
+                    $cond: [
+                      {
+                        $and: [
+                          { $eq: ["$transactionType", "depositWithdraw"] },
+                          { $lt: ["$amount", 0] }
+                        ]
                       },
-    
+                      { $abs: "$amount" },
+                      0
+                    ]
+                  }
+                },
+
                 totalProfitLoss: {
                   $sum: {
                     $cond: [
@@ -7329,6 +7457,7 @@ module.exports = {
   DomainList,
   deleteDomain,
   updateDomain,
+  bulkUpdateDomains,
   getDomainSetting,
   domainSettingByDomainName,
   registerClient,

@@ -251,6 +251,8 @@ const ensureIndexes = async () => {
       { key: { date: -1 } },
       { key: { status: 1 } },
       { key: { sportId: 1 } },
+      // findOne({ marketId }) on a redis miss (sportByMarketId, every bet) and in the sports sync
+      { key: { marketId: 1 } },
     ];
     for (const index of requiredIndexes) {
       const exists = existingIndexes.some(

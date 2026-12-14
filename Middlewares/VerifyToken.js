@@ -335,6 +335,7 @@ const API_PERMISSION_MAP = {
   // Website
   "/websiteList": { key: "websiteSettings", action: "view" },
   "/updateWebsite": { key: "websiteSettings", action: "update" },
+  "/bulkUpdateDomains": { key: "websiteSettings", action: "update" },
 
   // Notification
   "/notificationList": { key: "notification", action: "view" },

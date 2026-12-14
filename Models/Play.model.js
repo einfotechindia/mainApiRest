@@ -98,12 +98,15 @@ const PlaySchema = new mongoose.Schema(
  * ✅ UNIQUE COMPOUND INDEX
  * Prevent duplicate (userId + marketId)
  */
-PlaySchema.index({ userId: 1, marketId: 1 }, { unique: true });
+PlaySchema.index({ userId: 1, marketId: 1 });
 
 /**
  * ✅ OPTIONAL: fast queries
  */
 PlaySchema.index({ marketId: 1 });
+
+// updatePlayModel (every bet) filters by clientId + marketId
+PlaySchema.index({ clientId: 1, marketId: 1 });
 
 const PlayModel = mongoose.model("play", PlaySchema);
 

@@ -73,4 +73,22 @@ const SportMarketListModel = mongoose.model(
   SportMarketListSchema
 );
 
+// every betfair bet and the decision look a market up by marketId; the market sync works by eventId
+const ensureIndexes = async () => {
+  try {
+    const existingIndexes = await SportMarketListModel.collection.indexes();
+    const requiredIndexes = [{ marketId: 1 }, { eventId: 1 }];
+    for (const key of requiredIndexes) {
+      const exists = existingIndexes.some((existing) => JSON.stringify(existing.key) === JSON.stringify(key));
+      if (!exists) {
+        await SportMarketListModel.collection.createIndex(key);
+        console.log(`Index created: sportMarketList ${JSON.stringify(key)}`);
+      }
+    }
+  } catch (error) {
+    console.error("Error ensuring sportMarketList indexes:", error.message);
+  }
+};
+ensureIndexes();
+
 module.exports = SportMarketListModel;

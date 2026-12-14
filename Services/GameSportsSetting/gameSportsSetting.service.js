@@ -27,6 +27,7 @@ const SPORTS_FLAGS = [
   "isCupWiner",
   "isUnderOverGoal",
   "isSoccerMatchOdds",
+  "isBookmaker",
 ];
 
 const MAX_AMOUNT_FIELDS = [
@@ -922,8 +923,12 @@ const stricterOnly = (bodyData, settingDoc) => {
     if (SPORTS_FLAGS.includes(key)) {
       // missing in the doc = off for the bet check, see buildChanges
       const isOff = current === false || settingDoc[key] === undefined || settingDoc[key] === null;
-      loosens = value === true && isOff;
+      // turned off by the user itself (selfSetting) = it can turn it on again; buildChanges still keeps it off if the upline has it off
+      const selfOff = settingDoc.selfSetting?.[key] === false;
+      loosens = value === true && isOff && !selfOff;
+
       if (loosens) errors.push(`${key} can be turned on only by your upline`);
+
     } else if (NUMBER_FIELDS.includes(key)) {
       if (typeof value === "string" && value.trim() !== "") value = Number(value);
       if (typeof value !== "number" || !Number.isFinite(value)) return; // buildChanges gives the error
@@ -1216,10 +1221,220 @@ const getGameSportsSettingReport = async (bodyData, loginData) => {
   });
 };
 
+const BLOCK_REPORT_TYPES = ["flag", "limit", "delay", "block"];
+const BLOCK_REPORT_SCOPES = ["all", "self", "upline"];
+const BLOCK_REPORT_LOG_LIMIT = 5000;
+const MAX_UPLINE_LEVELS = 12;
+
+const settingType = (key) => {
+  if (SPORTS_FLAGS.includes(key)) return "flag";
+  if (LIMIT_FIELDS.includes(key)) return "limit";
+  if (BET_DELAY_FIELDS.includes(key)) return "delay";
+  return "block";
+};
+
+// What this user has set itself (selfSetting); old docs without selfSetting: whatever is stricter than upline
+const ownValuesOf = (doc, uplineDoc) => {
+  const own = {};
+  if (!doc) return own;
+  SETTING_KEYS.forEach((key) => {
+    if (doc.selfSetting !== undefined) {
+      if (hasSelfValue(key, doc.selfSetting[key])) own[key] = doc.selfSetting[key];
+      return;
+    }
+    const value = storedValue(doc, key);
+    const upline = uplineValue(uplineDoc, key);
+    if (SPORTS_FLAGS.includes(key)) {
+      if (value === false && upline !== false) own[key] = false;
+    } else if (LIMIT_FIELDS.includes(key)) {
+      if (value < upline) own[key] = value;
+    } else if (BET_DELAY_FIELDS.includes(key)) {
+      if (value > upline) own[key] = value;
+    } else {
+      const selfIds = value.filter((id) => !upline.includes(id));
+      if (selfIds.length) own[key] = selfIds;
+    }
+  });
+  return own;
+};
+
+// Newest log of this user and key which set the value shown in the row
+const findSetBy = (logs, row) =>
+  logs.find((log) => {
+    if (String(log.userId) !== String(row.userId) || log.key !== row.key) return false;
+    if (row.type === "flag") return log.newValue === false;
+    if (row.type === "block") {
+      return (
+        toStringArray(log.newValue).includes(row.value) &&
+        !toStringArray(log.oldValue).includes(row.value)
+      );
+    }
+    return Number(log.newValue) === Number(row.value);
+  }) || null;
+
+// Everything a user and each of its uplines has turned off / limited / blocked itself, with who did it
+const getBlockReport = async (bodyData, loginData) => {
+  const username = `${bodyData.username || ""}`.trim();
+  if (!username) {
+    return returnResponse("error", "username is required");
+  }
+  const scope = bodyData.scope || "all";
+  if (!BLOCK_REPORT_SCOPES.includes(scope)) {
+    return returnResponse("error", "scope is not valid");
+  }
+  if (bodyData.type && !BLOCK_REPORT_TYPES.includes(bodyData.type)) {
+    return returnResponse("error", "type is not valid");
+  }
+  if (bodyData.key && !SETTING_KEYS.includes(bodyData.key)) {
+    return returnResponse("error", "key is not valid");
+  }
+
+  const pageNo = Number(bodyData.pageNo) || 1;
+  const size = Number(bodyData.size) || 20;
+  if (!Number.isInteger(pageNo) || pageNo < 1) {
+    return returnResponse("error", "pageNo is not valid");
+  }
+  if (!Number.isInteger(size) || size < 1 || size > REPORT_MAX_SIZE) {
+    return returnResponse("error", `size must be between 1 and ${REPORT_MAX_SIZE}`);
+  }
+
+  const userFields = ["userId", "username", "name", "userType", "creatorId", ...HIERARCHY_FIELDS].join(" ");
+  const userData = await UserModel.findOne({
+    $or: [{ username }, { checkUsername: username.toUpperCase() }],
+  })
+    .select(userFields)
+    .lean();
+  if (!userData || !(sameId(userData.userId, loginData.userId) || canAccessUser(loginData, userData))) {
+    return returnResponse("error", "User Not Found");
+  }
+
+  // user first, then its creator, up to the top level user
+  const chain = [userData];
+  let current = userData;
+  while (chain.length <= MAX_UPLINE_LEVELS) {
+    const uplineId = getUplineId(current);
+    if (!uplineId || chain.some((user) => sameId(user.userId, uplineId))) break;
+    const upline = await UserModel.findOne({ userId: uplineId }).select(userFields).lean();
+    if (!upline) break;
+    chain.push(upline);
+    current = upline;
+  }
+
+  const chainIds = chain.map((user) => user.userId);
+  const settingDocs = await SportsSettingModel.find({ userId: { $in: chainIds } }).lean();
+  const docById = new Map(settingDocs.map((doc) => [String(doc.userId), doc]));
+
+  const allRows = [];
+  const chainData = chain.map((user, level) => {
+    const doc = docById.get(String(user.userId));
+    const uplineUser = chain[level + 1];
+    const uplineDoc = uplineUser ? docById.get(String(uplineUser.userId)) || null : null;
+    const own = ownValuesOf(doc, uplineDoc);
+    let count = 0;
+    Object.keys(own).forEach((key) => {
+      const base = {
+        userId: user.userId,
+        username: user.username,
+        name: user.name,
+        userType: user.userType,
+        level,
+        relation: level === 0 ? "self" : "upline",
+        key,
+        type: settingType(key),
+      };
+      if (Array.isArray(own[key])) {
+        toStringArray(own[key]).forEach((id) => allRows.push({ ...base, value: id }));
+        count += toStringArray(own[key]).length;
+      } else {
+        allRows.push({ ...base, value: own[key] });
+        count += 1;
+      }
+    });
+    return {
+      userId: user.userId,
+      username: user.username,
+      name: user.name,
+      userType: user.userType,
+      level,
+      relation: level === 0 ? "self" : "upline",
+      ownCount: count,
+    };
+  });
+
+  const rows = allRows.filter((row) => {
+    if (scope !== "all" && row.relation !== scope) return false;
+    if (bodyData.type && row.type !== bodyData.type) return false;
+    if (bodyData.key && row.key !== bodyData.key) return false;
+    return true;
+  });
+
+  const pageRows = rows.slice(size * (pageNo - 1), size * pageNo);
+
+  // who set it : newest log on that user and key with this value
+  if (pageRows.length) {
+    const logs = await GameSportsSettingLogModel.aggregate([
+      {
+        $match: {
+          userId: { $in: [...new Set(pageRows.map((row) => String(row.userId)))].map((id) => new ObjectId(id)) },
+          "changes.key": { $in: [...new Set(pageRows.map((row) => row.key))] },
+        },
+      },
+      { $sort: { _id: -1 } },
+      { $limit: BLOCK_REPORT_LOG_LIMIT },
+      { $unwind: "$changes" },
+      {
+        $project: {
+          userId: 1,
+          operatorId: 1,
+          operatorName: 1,
+          operatorType: 1,
+          date: 1,
+          createdAt: 1,
+          key: "$changes.key",
+          oldValue: "$changes.oldValue",
+          newValue: "$changes.newValue",
+        },
+      },
+    ]);
+    pageRows.forEach((row) => {
+      const log = findSetBy(logs, row);
+      row.setBy = log
+        ? {
+            operatorId: log.operatorId,
+            operatorName: log.operatorName,
+            operatorType: log.operatorType,
+            date: log.date,
+            createdAt: log.createdAt,
+          }
+        : null;
+    });
+  }
+
+  const summary = { total: allRows.length, self: 0, upline: 0 };
+  BLOCK_REPORT_TYPES.forEach((type) => {
+    summary[type] = 0;
+  });
+  allRows.forEach((row) => {
+    summary[row.relation] += 1;
+    summary[row.type] += 1;
+  });
+
+  return returnResponse("success", "block report fetched successfully", {
+    user: chainData[0],
+    chain: chainData,
+    summary,
+    totalData: rows.length,
+    pageNo,
+    size,
+    list: pageRows,
+  });
+};
+
 module.exports = {
   updateGameSportsSetting,
   getGameSportsSetting,
   getGameSportsSettingReport,
+  getBlockReport,
   syncSettingDocs,
   repairSettingDocs,
   resumePendingCascades,

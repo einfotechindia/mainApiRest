@@ -512,6 +512,7 @@ module.exports = {
         overallType: "internationalCasino",
         remarks: betData.gameName,
         gameName: "internationalCasino",
+        betId : betData._id?betData._id : null
       };
 
       let userShareData = await getShareDataByUserId(userData._id);
@@ -610,6 +611,7 @@ module.exports = {
           overallType: "internationalCasino",
           remarks: resultData.gameName,
           gameName: "internationalCasino",
+          betId : resultData._id?resultData._id : null
         };
         await insertInternationalTransactionLogCasino(
           userData,
@@ -678,6 +680,7 @@ module.exports = {
         agentProfitLoss:
           crickInsertAmount * shareData.agentCasinoProfitLossShare,
         clientProfitLoss: crickInsertAmount,
+        betId : resultData._id?resultData._id : null
       };
 
       await crickTransactionLogModel.create(crickPushTransactionLog)
@@ -759,6 +762,7 @@ module.exports = {
         selectionId: bodyData.transactionId,
         remarks: resultData?.gameName ?? "",
         overallType: "internationalCasino",
+        betId: resultData?._id ?? null
       };
 
       const [userShareResp] = await Promise.all([
@@ -864,6 +868,7 @@ module.exports = {
         agentProfitLoss: actualRollbackAmountInsert * (shareData.agentCasinoProfitLossShare ?? 0),
         clientProfitLoss: actualRollbackAmountInsert ? actualRollbackAmountInsert : 0,
         isRollback: true,
+        betId: resultData?._id ?? null
       };
 
 
@@ -932,12 +937,6 @@ module.exports = {
           }
         );
 
-
-        // for (let i = 0; i < userId.length; i++) {
-        //   bodyData.userId = userId[i]
-        //    await UserService.userUpdate(req, res);
-        //    await client.del(userId[i]);
-        // }
 
         const results = await Promise.allSettled(
           userId.map((id) => client.del(id))

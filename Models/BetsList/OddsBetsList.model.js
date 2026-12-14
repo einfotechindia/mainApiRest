@@ -146,6 +146,15 @@ const OddsBetsListModel = mongoose.model("OddsBetsList", OddsBetsListSchema);
   try {
     const existingIndexes = await OddsBetsListModel.collection.indexes();
     const neededIndexes = [
+      // a client's own odds bets of a market (betsList / exposure)
+      {
+        key: {
+          clientId: 1,
+          marketId: 1,
+          isDeleted: 1,
+          _id: -1,
+        },
+      },
       {
         key: {
           subownerId: 1,

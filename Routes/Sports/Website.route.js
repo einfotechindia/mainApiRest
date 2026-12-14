@@ -18,6 +18,8 @@ router.post("/createDomain", verifyToken, isOwnerAndStaff, websiteController.cre
 router.post("/DomainList", verifyToken, websiteController.DomainList);
 router.post("/deleteDomain", verifyToken,isOwnerAndStaff, websiteController.deleteDomain);
 router.post("/updateDomain", verifyToken, websiteController.updateDomain);
+// same banners / notifications on many domains at once (operating panel /app/website)
+router.post("/bulkUpdateDomains", verifyToken, isOwnerAndStaff, websiteController.bulkUpdateDomains);
 
 router.post(
   "/checkDuplicateFancy",
@@ -222,8 +224,6 @@ router.post(
   isOwnerAndStaff,
   websiteController.rollBackfancyList
 );
-
-
 
 router.post(
   `/cateogeoryCrud`,

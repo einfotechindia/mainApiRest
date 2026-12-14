@@ -6,5 +6,6 @@ const GameSportsSettingController = require("../../Controllers/GameSportsSetting
 router.post("/update", verifyToken, GameSportsSettingController.updateGameSportsSetting);
 router.post("/get", verifyToken, GameSportsSettingController.getGameSportsSetting);
 router.post("/report", verifyToken, GameSportsSettingController.getGameSportsSettingReport);
+router.post("/blockReport", verifyToken, GameSportsSettingController.getBlockReport);
 
 module.exports = router;

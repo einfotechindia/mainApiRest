@@ -12,6 +12,7 @@ const BetModel = require("../../Models/BetsList/OddsBetsList.model");
 const FancyBetModel = require("../../Models/BetsList/FancyBetsList.model");
 const OddsPositionModel = require("../../Models/BetsList/OddsPosition.model");
 const CrickTransactionLogModel = require("../../Models/crickTransaction.model");
+
 const {
   getOddsPositionByMarketWise,
   getMatchList,
@@ -39,6 +40,9 @@ const {
   convertKeyObjectAndSeperateid,
   _date,
 } = require("../../Helpers/CommonHelper");
+
+
+
 const TransactionLogModel = require("../../Models/TransactionLog.model");
 
 async function run() {
@@ -3052,6 +3056,59 @@ const matchDetailsSummary = async (req, res) => {
 };
 
 
+
+const downlineBalance = async (req, res) => {
+  try {
+    const userData = req.loggedInUser;
+    const bodyData = req.body || {};
+
+    const userId = new ObjectId(bodyData.userId || userData.userId);
+
+    const query = await whereHelper(userData, {
+      userId: { $ne: userId },
+      creatorId: userId,
+    });
+
+    const resData = await UserModel.aggregate([
+      {
+        $match: query,
+      },
+      {
+        $group: {
+          _id: null,
+          coins: {
+            $sum: "$coins",
+          },
+        },
+      },
+      {
+        $project: {
+          _id: 0,
+          coins: 1,
+        },
+      },
+    ]);
+
+    return SendResponse(
+      res,
+      "success",
+      "Fetched Data Successfully",
+      resData[0] || { coins: 0 }
+    );
+  } catch (error) {
+    console.error("downlineBalance error:", error);
+
+    return SendResponse(
+      res,
+      "error",
+      "Something went wrong",
+      {}
+    );
+  }
+};
+
+
+
 module.exports = {
   getPlusMinusByMarketIdByUserWise,
   userProfitLoss,
@@ -3087,5 +3144,6 @@ module.exports = {
   bsfProfitLoss,
   completedEventsNew,
   getBsfLedger,
-  matchDetailsSummary
+  matchDetailsSummary,
+  downlineBalance
 };

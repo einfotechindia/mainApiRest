@@ -233,11 +233,39 @@ let oddsDecision = async (
 
          finalClientArray[oddsData.userId].profitLoss += finalProfitLoss > 0 ? (finalProfitLoss / decisionLength) : finalProfitLoss;
       }
-      
-      
+    
       
     });
 
+
+        let matchOddsTurnOverObj = {}
+        let IS_MATCHODDS_COMM_SYNC = process.env.IS_MATCHODDS_COMM_SYNC && process.env.IS_MATCHODDS_COMM_SYNC == "true" ? true : false
+        if (IS_MATCHODDS_COMM_SYNC == true) {
+          await CrickTransactionLogModel.deleteMany({
+            marketId: marketId,
+            marketType: "matchOdds",
+            isComm : 1
+          })
+          let crickTransactionMatchObj = await CrickTransactionLogModel.aggregate([
+            {
+              $match: {
+                marketId: marketId,
+                marketType: "matchOdds",
+                isComm : 0
+              },
+            },
+            {
+              $group: {
+                _id: "$userId",
+                matchOddsTurnOver: { $sum: `$amount` },
+              },
+            },
+          ]);
+
+          if (crickTransactionMatchObj && crickTransactionMatchObj.length > 0) {
+            matchOddsTurnOverObj = await convertKeyObject(crickTransactionMatchObj , "_id")
+          }
+        }
     
 
     let playWhere = {
@@ -262,6 +290,8 @@ let oddsDecision = async (
       "shareData , clientId , directUserShareData",
       "all"
     );
+
+
     let insertTransactionLog = [];
     let statementLog = [];
     let crickInsertTransactionLog = [];
@@ -298,9 +328,6 @@ let oddsDecision = async (
           userId: clientId,
           data : socketObj
         })
-
-
-
 
         remarks = `${matchData.sportType}-${matchData.seriesName}-${matchData.matchName}-${oddsType}`;
 
@@ -400,7 +427,7 @@ let oddsDecision = async (
           betFor: "market"
         };
 
-        // _dx(crickPushTransactionLog , "crickPushTransactionLog")
+      
         crickInsertTransactionLog.push(crickPushTransactionLog);
 
         let userRemark = clientData.profitLoss < 0 ? "Loss" : "Win";
@@ -421,9 +448,14 @@ let oddsDecision = async (
         let insertOddsComm = false;
         let commissionData = {};
 
+        let mathOddsTurnOver = 0
+        if (matchOddsTurnOverObj[clientId] && matchOddsTurnOverObj[clientId].matchOddsTurnOver) {
+          mathOddsTurnOver = matchOddsTurnOverObj[clientId].matchOddsTurnOver
+        }
+        
         if (oddsType == "bookmaker") {
           insertOddsComm = true;
-          commissionData = oddsCommissionHelper(profitLoss, matchShareArray);
+          commissionData = oddsCommissionHelper((profitLoss+mathOddsTurnOver) , matchShareArray);
         }
 
 
@@ -510,11 +542,9 @@ let oddsDecision = async (
 
 
           if (oddsType == "bookmaker" ) {
-              commissionData = bookmakerCommissionHelper(profitLoss, matchShareArray, directShareData);
+              commissionData = bookmakerCommissionHelper((profitLoss+mathOddsTurnOver) , matchShareArray, directShareData);
           }
 
-
-         // _d(commissionData , "commissionData")
 
 
           const crickPushTransactionLog = {
@@ -577,12 +607,12 @@ let oddsDecision = async (
 
 
     if (oddsType == "bookmaker") {
-      transactionDeleteWhere.gameType = {
-        $in: [oddsType, "bookmakerOddsComm", "bookmakerOdds"],
-      };
-      transactionDeleteWhere.overallType = {
-        $in: ["bookmakerOdds", "bookmakerOddsComm"],
-      };
+        transactionDeleteWhere.gameType = {
+          $in: [oddsType, "bookmakerOddsComm", "bookmakerOdds"],
+        };
+        transactionDeleteWhere.overallType = {
+          $in: ["bookmakerOdds", "bookmakerOddsComm"],
+        };
     }
 
       await TransactionLogModel.deleteMany(transactionDeleteWhere);

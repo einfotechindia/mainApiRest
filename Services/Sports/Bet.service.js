@@ -54,6 +54,22 @@ const sportSettingMap = {
 };
 
 
+// fancy manager keyword -> RegExp, built once per keyword instead of on every fancy bet
+// (no "g" flag, so test() keeps no state and one RegExp can be shared)
+const fancyKeywordRegexCache = new Map();
+const fancyKeywordRegex = (keyword) => {
+  let regex = fancyKeywordRegexCache.get(keyword);
+  if (!regex) {
+    regex = new RegExp(
+      `\\b${keyword.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`,
+      'i'
+    );
+    if (fancyKeywordRegexCache.size > 5000) fancyKeywordRegexCache.clear();
+    fancyKeywordRegexCache.set(keyword, regex);
+  }
+  return regex;
+};
+
 const saveOpenBets = async (bodyData, matchData) => {
   let loginDetails = bodyData.loginDetails
   let clientId = loginDetails.userId
@@ -77,9 +93,14 @@ const saveOpenBets = async (bodyData, matchData) => {
     odds: bodyData.odds,
   }
 
-  const marketData = await sportsMarketListModel.findOne({
-    marketId: bodyData.betfairMarketId,
-  });
+  // the three reads do not depend on each other: run together (they were one after the other)
+  const [marketData, placedOpenBets, realUserCoins] = await Promise.all([
+    sportsMarketListModel.findOne({
+      marketId: bodyData.betfairMarketId,
+    }).lean(),
+    OpenBestModel.find({ marketId: marketId, userId: clientId }).lean(),
+    getUserCoinsByTransactionTable(clientId),
+  ]);
 
   if (!marketData) {
     return returnResponse(
@@ -105,11 +126,7 @@ const saveOpenBets = async (bodyData, matchData) => {
 
   openBets.teamName = teamName
 
-  let openBetsPosition = await OpenBetsMatchPosition([openBets], teamData);
-  let oldPopenBetsPositionarrss = Object.values(openBetsPosition);
-  let openBetsPositionAmountMin = Math.min(...oldPopenBetsPositionarrss);
-
-  let placedMatchBets = await OpenBestModel.find({ marketId: marketId, userId: clientId }).lean()
+  let placedMatchBets = placedOpenBets
 
   if (!placedMatchBets) {
     placedMatchBets = []
@@ -129,7 +146,6 @@ const saveOpenBets = async (bodyData, matchData) => {
   let newPosMinAmount = Math.min(...newBetsPositionArr);
 
   let userCoins = 0
-  let realUserCoins = await getUserCoinsByTransactionTable(clientId)
   if (realUserCoins && realUserCoins.totalCoins) {
     userCoins = realUserCoins.totalCoins
   }
@@ -289,7 +305,9 @@ const checkLiveMatchOdds = async (reqData, oddsRange = 0 , isCombinedNew = false
   let type = reqData.type;
   let fancyType = "Normal"
   let gtype = "fancy"
-  let isCombined = reqData.isCombined ? true : false
+  // only the server's combined bet (isCombinedNew) may skip the odds / stake limits; reqData.isCombined came from
+  // the client's request body and let any bet skip the max odds and min / max stake checks
+  let isCombined = isCombinedNew ? true : false
   let fancyCall = false
   let userId = reqData.userId
   if (reqData && reqData.gtype && reqData.gtype != "") {
@@ -413,7 +431,7 @@ const checkLiveMatchOdds = async (reqData, oddsRange = 0 , isCombinedNew = false
     toss: "tossBetDelay",
     matchOdds: "matchOddsBetDelay",
     tiedMatch: "tieBetDelay",
-    odds: "bookMakerBetDelay",
+    odds: "bookmakerBetDelay",
     line:"lineMarketfancyBetDelay"
   };
 
@@ -721,10 +739,13 @@ if (isBetfairFlag && finalMarketData && !finalMarketData.playStatus  && playStat
             odds = currentKhaai
         }
       
-        if (type == "L" && currentLaggai > odds) {
+        if (type == "L" && currentKhaai > odds) {
              odds = currentLaggai
         } 
       } else {
+
+     
+        
         if (type == "L" && odds + oddsRange < currentLaggai) {
           return returnResponse("error", "odds Expire");
         }
@@ -742,6 +763,8 @@ if (isBetfairFlag && finalMarketData && !finalMarketData.playStatus  && playStat
         }
       }
 
+
+    
 
       if (type == "L") {
         if (
@@ -879,11 +902,7 @@ if (Number(betAmount) < Number(oddsMinAmount)) {
     if (fancyManager && fancyManager.length > 0) {
       const matchedManager = fancyManager.find(manager =>
         manager.keywords?.some(keyword => {
-          const regex = new RegExp(
-            `\\b${keyword.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`,
-            'i'
-          );
-          return regex.test(finalSessionData.session_name);
+          return fancyKeywordRegex(keyword).test(finalSessionData.session_name);
         })
       );
       if (matchedManager) {
@@ -895,7 +914,6 @@ if (Number(betAmount) < Number(oddsMinAmount)) {
         }
       }
     }
-
 
     if (!fancyStatus) {
       return returnResponse("error", `bet not allowed in this session ${finalSessionData.session_name}`);
@@ -1025,6 +1043,28 @@ if (Number(betAmount) < Number(oddsMinAmount)) {
     
     if (!finalData.status) {
       if (betFor == "matchOdds" && isOpenBets) {
+        // an open bet is only for a price the market has not reached yet, and inside the same odds and stake
+        // limits as a normal bet (before, any failed check - unknown selection, odds above the maximum - was saved)
+        const maxOpenBetOdds = settingData.maxBetfairOddsCheck ? Number(settingData.maxBetfairOddsCheck) : 15;
+        const askedOdds = Number(reqData.odds);
+        const askedAmount = Number(reqData.amount);
+        const askedType = String(reqData.type || "").toUpperCase();
+        const maxStake = maximumOddsAmountArray.length ? Math.min(...maximumOddsAmountArray.map(Number)) : Number(oddsMaxAmount);
+        if (!finalData.data || !finalData.data.selectionid) {
+          return returnResponse("error", "selection not found in this market");
+        }
+        if (askedType !== "L" && askedType !== "K") {
+          return returnResponse("error", "invalid bet type");
+        }
+        if (finalData.message || !Number.isFinite(askedOdds) || askedOdds <= 1 || askedOdds >= maxOpenBetOdds) {
+          return returnResponse("error", `we can accept maximum odds ${maxOpenBetOdds}`);
+        }
+        if (!Number.isFinite(askedAmount) || askedAmount > maxStake) {
+          return returnResponse("error", `Maximum Odds Amount Is Acceptable Is ${maxStake}`);
+        }
+        if (askedAmount < Number(oddsMinAmount)) {
+          return returnResponse("error", `Minimum Odds Amount Is Acceptable Is ${oddsMinAmount}`);
+        }
         let returnOpenBets = await saveOpenBets(reqData, matchData)
         if (returnOpenBets.status != "success") {
           return returnOpenBets
@@ -1044,6 +1084,21 @@ if (Number(betAmount) < Number(oddsMinAmount)) {
       let previousOpenBetData = await OpenBestModel.findOne({ marketId: matchData.marketId, userId: userId, _id: new ObjectId(reqData.openBetId) }).lean()
       if(!previousOpenBetData) {
         return returnResponse("error", "open bet not found");
+      }
+      // the request must be this open bet (selection, side, amount), and the live price (checked above, it is
+      // reqData.odds now) must have reached the open bet's odds: back price >= odds for L, lay price <= odds for K.
+      // Before, any request with isOpenBet + openBetId got the open bet's odds at any market price.
+      const openBetType = String(previousOpenBetData.type || "").toUpperCase();
+      const openBetOdds = Number(previousOpenBetData.odds);
+      const livePrice = Number(reqData.odds);
+      if (String(previousOpenBetData.selectionId) !== String(reqData.selectionId)
+        || openBetType !== String(reqData.type || "").toUpperCase()
+        || Number(previousOpenBetData.amount) !== Number(reqData.amount)) {
+        return returnResponse("error", "this request does not match the open bet");
+      }
+      const priceReached = openBetType === "L" ? livePrice >= openBetOdds : openBetType === "K" ? livePrice <= openBetOdds : false;
+      if (!Number.isFinite(openBetOdds) || !Number.isFinite(livePrice) || !priceReached) {
+        return returnResponse("error", "odds Expire");
       }
       if(previousOpenBetData) {
         if(previousOpenBetData.type == "L") {
@@ -1666,7 +1721,6 @@ const saveSportsList = async () => {
           betDelaySetting: {
             tieBetDelay: 0,
             completedBetDelay: 0,
-            bookMakerBetDelay: 0,
             matchOddsBetDelay: 0,
             tossBetDelay: 0,
             bookmakerBetDelay: siteSetting.bookmakerBetDelay ? siteSetting.bookmakerBetDelay : 0,
@@ -1937,9 +1991,20 @@ const getOddsPosition = async (userData, marketId, bodyData = {}) => {
       marketId: marketId,
     };
 
+    // another user's position: only a user in the caller's downline (staff: in its owner's tree); before, any
+    // logged-in user could read anyone's position by sending userId / userType
     if (bodyData.userId && bodyData.userType) {
+      const target = ObjectId.isValid(bodyData.userId)
+        ? await UserModel.findById(bodyData.userId).select("userId userType ownerId subownerId superadminId adminId subadminId masterId superagentId agentId").lean()
+        : null;
+      const inTree = target && target.userType === bodyData.userType && (
+        loggedInData.userType === "staff"
+          ? String(target.ownerId) === String(loggedInData.ownerId)
+          : String(target[`${userType}Id`]) === String(userId)
+      );
+      if (!inTree) return [];
       whereQuery = {
-        [bodyData.userType + "Id"]: new ObjectId(bodyData.userId),
+        [target.userType + "Id"]: new ObjectId(bodyData.userId),
         marketId: marketId,
       };
     }
@@ -1975,6 +2040,44 @@ const getOddsPosition = async (userData, marketId, bodyData = {}) => {
       error
     );
   }
+};
+
+// positions of many markets in one query (inplayOddsPosition): the same match and sums as getOddsPosition
+// (without bodyData), grouped per market instead of one aggregate per market.
+// Returns { [marketId]: [{ _id: selectionId, Position, totalPosition, oddsType, teamName }] }
+const getOddsPositionByMarkets = async (userData, marketIds) => {
+  const userType = userData.userType;
+  const userTypeAmount = userType == "client" ? "amount" : `${userType}Amount`;
+  const rows = await OddsPositionModel.aggregate([
+    {
+      $match: {
+        [`${userType}Id`]: new ObjectId(userData.userId),
+        marketId: { $in: marketIds },
+      },
+    },
+    {
+      $group: {
+        _id: { marketId: "$marketId", selectionId: "$selectionId" },
+        Position: { $sum: "$" + userTypeAmount },
+        totalPosition: { $sum: "$amount" },
+        oddsType: { $first: "$oddsType" },
+        teamName: { $first: "$teamName" },
+      },
+    },
+  ]);
+  const byMarket = {};
+  rows.forEach((row) => {
+    const marketId = row._id.marketId;
+    if (!byMarket[marketId]) byMarket[marketId] = [];
+    byMarket[marketId].push({
+      _id: row._id.selectionId,
+      Position: row.Position,
+      totalPosition: row.totalPosition,
+      oddsType: row.oddsType,
+      teamName: row.teamName,
+    });
+  });
+  return byMarket;
 };
 
 const getOddsPositionByMarketWise = async (userData, marketId) => {
@@ -2270,6 +2373,9 @@ let saveSportsData = async (sportData, settingData) => {
           teamDataFinal.push(pushTeam);
         });
 
+
+      
+
         let maxMinCoinSetting = {
           maximum_match_bet: settingData.maxBookmakerAmt,
           minimum_match_bet: settingData.minBookmakerAmt,
@@ -2289,6 +2395,20 @@ let saveSportsData = async (sportData, settingData) => {
           maxMinCoinSetting.maximum_matchOdds_coins = settingData.maxFootballOddsAmt
         }
 
+
+      let betDelaySetting = {
+          tieBetDelay: settingData?.tieBetDelay ?? 0,
+          completedBetDelay: 0,
+          matchOddsBetDelay: settingData?.matchOddsBetDelay ?? value?.betDelay ?? 0,
+          tossBetDelay: 0,
+          bookmakerBetDelay: settingData?.bookmakerBetDelay ?? 0,
+          lineMarketfancyBetDelay: settingData?.fancyBetDelay ?? 0,
+          fancyBetDelay: settingData?.fancyBetDelay ?? 0,
+          footballBetDelay: settingData?.footballBetDelay ?? 0,
+          tennisBetDelay: settingData?.tennisBetDelay ?? 0,
+          horseBetDelay: settingData?.horseBetDelay ?? 0,
+          greyBetDelay: settingData?.greyBetDelay ?? 0,
+      };
 
         let matchData = {
           matchName: value.matchName,
@@ -2323,27 +2443,7 @@ let saveSportsData = async (sportData, settingData) => {
           bookmakerRange: settingData.bookmakerRange
             ? settingData.bookmakerRange
             : 0,
-          betDelaySetting: {
-            tieBetDelay: 0,
-            completedBetDelay: 0,
-            bookMakerBetDelay: value.betDelay
-              ? value.betDelay
-              : settingData.betDelay,
-            matchOddsBetDelay: settingData.matchOddsBetDelay
-              ? settingData.matchOddsBetDelay
-              : value.betDelay,
-            tossBetDelay: 0,
-            lineMarketfancyBetDelay: settingData.matchOddsBetDelay
-              ? settingData.matchOddsBetDelay
-              : 0,
-            bookmakerBetDelay: siteSetting?.bookmakerBetDelay ? siteSetting?.bookmakerBetDelay : 0,
-            fancyBetDelay: siteSetting?.fancyBetDelay ? siteSetting?.fancyBetDelay : 0,
-            matchOddsBetDelay: siteSetting?.matchOddsBetDelay ? siteSetting?.matchOddsBetDelay : 0,
-            footballBetDelay: siteSetting?.footballBetDelay ? siteSetting?.footballBetDelay : 0,
-            tennisBetDelay: siteSetting?.tennisBetDelay ? siteSetting?.tennisBetDelay : 0,
-            fancyBetDelay: siteSetting?.fancyBetDelay ? siteSetting?.fancyBetDelay : 0,
-          },
-
+          betDelaySetting:betDelaySetting,
           tossRate: settingData.tossRate ? Number(settingData.tossRate) : 0,
           isOwnSocket: settingData.isOwnSocket ? settingData.isOwnSocket : false,
           maxProfitBookmaker: maxProfitBookmaker,
@@ -2359,7 +2459,8 @@ let saveSportsData = async (sportData, settingData) => {
         if (isMatchExists == 0) {
 
           try {
-            let marketData = await insertBetfairMarket(eventId, matchData , settingData)
+            // redis refresh once at the end of saveSportsListByNewCenterPanel, not per new match
+            let marketData = await insertBetfairMarket(eventId, matchData , settingData, false)
             if (marketData.data) {
               matchData.marketList = marketData?.data;
             }
@@ -2518,7 +2619,7 @@ const saveRacingEvents = async (racingData = {}, settingData = {}) => {
               betDelaySetting: {
                 tieBetDelay: 0,
                 completedBetDelay: 0,
-                bookMakerBetDelay: value.betDelay
+                bookmakerBetDelay: value.betDelay
                   ? value.betDelay
                   : settingData.betDelay,
                 matchOddsBetDelay: settingData.matchOddsBetDelay
@@ -2725,7 +2826,9 @@ function calculateCombinedOddsNew(selections = [], runners = [] , type) {
 
 }
 
-const insertBetfairMarket = async (eventId, sportData = {} , settingData={}) => {
+// refreshRedis = false: the caller (the sports sync) refreshes the match list in redis once when it ends,
+// instead of once per new match (every refresh reads all matches and reloads every connected user)
+const insertBetfairMarket = async (eventId, sportData = {} , settingData={}, refreshRedis = true) => {
   if (!sportData.otherMarketCacheUrl) {
     sportData = await sportsListModel.findOne({ eventId: eventId })
   }
@@ -2740,7 +2843,7 @@ const insertBetfairMarket = async (eventId, sportData = {} , settingData={}) => 
   if (marketData.data.data) {
     let marketList = marketData?.data?.data?.marketData;
     if (marketList) {
-      returnData = await updateBetfairMarket(eventId, marketList , sportData) 
+      returnData = await updateBetfairMarket(eventId, marketList , sportData, refreshRedis) 
     }
   }
 
@@ -2748,7 +2851,7 @@ const insertBetfairMarket = async (eventId, sportData = {} , settingData={}) => 
 };
 
 
-const updateBetfairMarket = async (eventId , marketList , sportData) => {
+const updateBetfairMarket = async (eventId , marketList , sportData, refreshRedis = true) => {
   let returnData = []
   let allMarket = [];
 
@@ -2856,7 +2959,7 @@ const updateBetfairMarket = async (eventId , marketList , sportData) => {
   
 
       
-      await setSportsInRedis();
+      if (refreshRedis) await setSportsInRedis();
 
     return returnResponse("success", "betfair market updated successfully", allMarket);
 };
@@ -2891,6 +2994,7 @@ module.exports = {
   sportByMarketId,
   updateMatchByMarketId,
   getOddsPositionByMarketWise,
+  getOddsPositionByMarkets,
   sessionPositionUserWise,
   insertBetfairMarket,
   saveSportsListByNewCenterPanel,

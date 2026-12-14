@@ -21,7 +21,8 @@ const playModel = require("../../Models/Play.model");
 const casinoBetModel = require("../../Models/BetsList/CasinoBetsList.model");
 const matkaBetModel = require("../../Models/Matka/MatkaBets.model");
 const internationalCasinoBet = require("../../Models/BetsList/InternationalCasinoBetsList.model");
-
+const crickTransactionLModel = require("../../Models/crickTransaction.model");
+const fancyListModel = require("../../Models/fancyList.model");
 const { ObjectId } = require("mongodb");
 const requestIp = require("request-ip");
 const Joi = require("joi");
@@ -33,6 +34,7 @@ const {
   siteSetting,
   StatementMsg,
   fetchUrl,
+  UserTypes
 } = require("../../Common/Constants");
 const {
   _dx,
@@ -1846,14 +1848,16 @@ const inplayOddsPosition = async (req, res) => {
     const loggedInData = req.loggedInUser;
     const matchList = await BetService.getMatchList();
     let finalList = {};
+    // positions of every inplay market in one query (was one aggregate per match)
+    const positionsByMarket = await BetService.getOddsPositionByMarkets(
+      loggedInData,
+      matchList.map((data) => data.marketId + "")
+    );
     const finalReturnOddsData = await Promise.all(
       matchList.map(async (data) => {
         let marketId = data.marketId;
         let teamData = JSON.parse(data.teamData);
-        let returnPositionData = await BetService.getOddsPosition(
-          loggedInData,
-          marketId + ""
-        );
+        let returnPositionData = positionsByMarket[marketId + ""] || [];
         returnPositionData = convertKeyObject(returnPositionData, "_id");
         teamData = teamData.map((team, key) => {
           const selectionId = team.selection_id;
@@ -2072,99 +2076,105 @@ const completedFancyByMarketId = async (req, res) => {
   try {
     let bodyData = req.body;
     const loggedInData = req.loggedInUser;
-
-    const marketId = bodyData.marketId;
-    let returnData = {};
-    let where = {
-      isDeclare: 1,
-      forBet: 1,
-    };
-    let fancyBetData = {};
-    if (marketId) {
-      where.marketId = marketId;
-    }
-    if (bodyData.selectionId) {
-      where.selectionId = bodyData.selectionId;
-    }
+    let userId  = loggedInData.userId
+    let userType  = loggedInData.userType
+    let marketId = bodyData.marketId;
+  
     if (bodyData.userId) {
-      where.userId = new ObjectId(bodyData.userId);
+      userId = new ObjectId(bodyData.userId);
     }
-    where = await whereHelper(loggedInData, where);
-    const userTypeAmount = `${loggedInData.userType}Amount`;
-    let groupCond = {
-      _id: "$selectionId",
-      fancyName: { $first: "$remarks" },
-      totalClientProfitLoss: { $sum: "$amount" },
-    };
-    const sessionProfitLoss = {
-      $sum: {
-        $cond: [
-          {
-            $and: [
-              { $eq: ["$isDeclare", 1] },
-              { $eq: ["$forBet", 1] },
-              { $ne: ["$overallType", "fancyOddsComm"] },
-            ],
-          },
-          `$${userTypeAmount}`,
-          0,
-        ],
-      },
-    };
-    groupCond.selfProfitLoss = sessionProfitLoss;
 
-    where.overallType = "fancyOdds";
-    const sessionData = await TransactionLogModel.aggregate([
-      {
-        $match: where,
-      },
-      {
-        $group: groupCond,
-      },
-      {
-        $sort: {
-          _id: -1,
-        },
-      },
-    ]);
-
-    let declareRunData = await FancyBetModel.aggregate([
-      {
-        $match: {
-          marketId: marketId.trim(),
-          isDeclare: 1,
-        },
-      },
-      {
-        $group: {
-          _id: "$selectionId",
-          decisionRun: { $first: "$decisionRun" },
-        },
-      },
-      {
-        $sort: {
-          _id: -1,
-        },
-      },
-    ]);
-
-    if (declareRunData) {
-      declareRunData = await convertKeyObject(declareRunData, "_id");
+    if (bodyData.userType) {
+      userType = bodyData.userType
     }
-    sessionData.map((session, key) => {
-      let sessionId = session._id;
-      let declareRun = 0;
-      if (declareRunData[sessionId]) {
-        declareRun = declareRunData[sessionId].decisionRun;
-        sessionData[key].declareRun = declareRun;
-      }
+
+    let Userpriority = UserTypes.indexOf(userType);
+    let downlineUserType = UserTypes[Userpriority - 1];
+
+ 
+    let crickWhere = await whereHelper(loggedInData, {
+      marketId: marketId,
+      [`${userType}Id`]: new ObjectId(userId),
+       betFor : "session"
     });
 
+    let downlineUserTypeAmount = `$${downlineUserType}LedgerAmount`
+    if (downlineUserType == "client") {
+      downlineUserTypeAmount = `$amount`
+    }
+
+        var cricRes = await crickTransactionLModel.aggregate([
+        {
+          $match: crickWhere,
+        },
+        {
+          $group: {
+            _id: "$selectionId",
+            selfProfitLoss: { $sum: `$${userType}ProfitLoss` },
+            selfProfitLossWithoutComm: {
+              $sum: {
+                $cond: [
+                  { $eq: ["$isComm", 0] },
+                  `$${userType}ProfitLoss`,
+                  0,
+                ],
+              },
+            },
+            userLedgerComm: {
+              $sum: {
+                $cond: [
+                  { $eq: ["$isComm", 1] },
+                  `$${userType}LedgerAmount`,
+                  0,
+                ],
+              },
+            },
+            downLineLedgerComm: {
+              $sum: {
+                $cond: [
+                  { $eq: ["$isComm", 1] },
+                  downlineUserTypeAmount,
+                  0,
+                ],
+              },
+            },
+            totalClientProfitLoss: { $sum: "$amount" },
+          },
+        },
+        {
+          $sort: { _id: 1 },
+        },
+      ]);
+
+    if (cricRes) {
+        let sessionListData = await fancyListModel.find({ marketId: marketId  }, {
+          sessionName: 1,
+          decisionRun: 1,
+          selectionId: 1,
+        })
+      
+        if (sessionListData) {
+          sessionListData = await convertKeyObject(sessionListData, "selectionId");
+        }
+        if (cricRes && cricRes.length > 0) {
+          cricRes.map((session, key) => {
+            let sessionId = session._id;
+            if (sessionListData[sessionId]) {
+              cricRes[key].declareRun = sessionListData[sessionId].decisionRun
+              cricRes[key].fancyName = sessionListData[sessionId].sessionName
+              cricRes[key].downLineLedgerComm = -1 * cricRes[key].downLineLedgerComm
+              cricRes[key].selfProfitLossWithoutComm = -1 * cricRes[key].selfProfitLossWithoutComm
+            }
+          });
+        }
+    }
+  
+    
     return SendResponse(
       res,
       "success",
       "completed Fancy List Successfuly",
-      sessionData
+      cricRes
     );
   } catch (error) {
     console.log("completed Fancy List Successfuly", error);

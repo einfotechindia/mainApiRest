@@ -33,6 +33,8 @@ router.post(
   matkaController.getProfitLossPosMatka
 );
 router.post("/updateMatkaTypes", verifyToken, matkaController.updateMatkaTypes);
+// operating panel: add a new game type (owner / staff)
+router.post("/createMatkaGameType", verifyToken, matkaController.createMatkaGameType);
 router.post(
   "/getResultPanelList",
   verifyToken,

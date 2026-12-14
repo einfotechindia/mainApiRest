@@ -4254,8 +4254,8 @@ let casinoBetRequest = async (bodyData, userData, casinoData) => {
     name: userData.name,
   };
 
-  await InternationalCasinoBetsModel.create(betData);
-  return returnResponse("success", "successfully bet inserted", betData);
+  const resultData = await InternationalCasinoBetsModel.create(betData);
+  return returnResponse("success", "successfully bet inserted", resultData);
 };
 
 const casinoResultRequest = async (bodyData, userData, casinoData) => {
@@ -4360,6 +4360,7 @@ const casinoResultRequest = async (bodyData, userData, casinoData) => {
     userRemark: `CasinoBet Result For ${betData.gameName}(${betData.subProviderName}) In RoundId (${bodyData.roundId}) With Transaction Id (${bodyData.transactionId})`,
     remark: `${betData.gameName}(${betData.subProviderName}) In RoundId (${bodyData.roundId})`,
     marketId: bodyData.roundId,
+    betId : betDetails._id ? betDetails._id : null,
   };
 
   const instCasino = await InsertUserStatement(statementDataCreator, userData);
@@ -4383,7 +4384,7 @@ const casinoResultRequest = async (bodyData, userData, casinoData) => {
   return returnResponse(
     "success",
     "successfully Result Updated In casinoBet List",
-    betData
+    betDetails
   );
 };
 
@@ -4453,6 +4454,7 @@ const casinoRollbackRequest = async (bodyData, userData, casinoData) => {
         bodyData.roundId
       })`,
       marketId: bodyData.roundId,
+      betId : betDetails._id ? betDetails._id : null,
     };
     await InsertUserStatement(statementDataCreator, userData);
   }
@@ -4471,7 +4473,7 @@ const casinoRollbackRequest = async (bodyData, userData, casinoData) => {
   return returnResponse(
     "success",
     "successfully Rolllback Updated In casinoBet List",
-    betData
+    betDetails
   );
 };
 
@@ -5234,6 +5236,7 @@ const clientBetList = async (whereObj) => {
         oddsType: 1,
         type: 1,
         positionInfo: 1,
+        createdAt: 1,
       });
       if (oddsSendData) {
         await client.set(
@@ -5262,7 +5265,8 @@ const clientBetList = async (whereObj) => {
         decisionRun:1,
         profitLossAmount : 1,
         gtype : 1,
-        fancyType : 1,
+        fancyType: 1,
+        createdAt: 1,
       });
 
       if (fancySendData) {

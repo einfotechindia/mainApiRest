@@ -1261,7 +1261,6 @@ const halkaBhariSettlement = async (req, res) => {
 
     let userWhere = await whereHelper(loginData, {
       userId: new ObjectId(userId),
-      status: 1,
       isDeleted: false,
       isDeleted: 0, 
     })
@@ -1279,9 +1278,6 @@ const halkaBhariSettlement = async (req, res) => {
       return SendResponse(res, "error", "you are not authorised to settle this user");
     }
 
-    if (!userData.status) {
-      return SendResponse(res, "error", "User Is Inactive Please Active First");
-    }
 
     let creatorId = userData.creatorId
 

@@ -1,5 +1,5 @@
 const express = require("express");
-const { verifyToken , isOwnerAndStaff } = require("../../Middlewares/VerifyToken");
+const { verifyToken, isOwnerAndStaff } = require("../../Middlewares/VerifyToken");
 const { rateLimit } = require("../../Middlewares/routeRateLimit");
 const router = express.Router();
 const decisionController = require("../../Controllers/Bets/Decision.controller");
@@ -12,26 +12,26 @@ const longTimeout = (req, res, next) => {
 };
 
 router.post("/sessionDecision", verifyToken, isOwnerAndStaff, longTimeout, decisionController.sessionDecision);
-router.post("/cancelFancy", verifyToken , isOwnerAndStaff , decisionController.cancelFancy);
-router.post("/rollbackFancy",verifyToken, isOwnerAndStaff , decisionController.rollbackFancy);
+router.post("/cancelFancy", verifyToken, isOwnerAndStaff, decisionController.cancelFancy);
+router.post("/rollbackFancy", verifyToken, isOwnerAndStaff, decisionController.rollbackFancy);
 router.post("/oddsDecision", verifyToken, isOwnerAndStaff, longTimeout, decisionController.oddsDecision);
 router.post("/sessionUpdate", verifyToken, isOwnerAndStaff, decisionController.sessionUpdate);
 
 router.post(
   "/generateCasinoClientLedger",
   verifyToken,
-   isOwnerAndStaff,
+  isOwnerAndStaff,
   decisionController.generateCasinoClientLedger
 );
 
 router.post("/betsDelete", verifyToken, isOwnerAndStaff, rateLimit(5, 60), decisionController.betsDelete);
-router.post("/betfairMarketDecision", verifyToken,  isOwnerAndStaff, decisionController.betfairMarketDecision);
+router.post("/betfairMarketDecision", verifyToken, isOwnerAndStaff, decisionController.betfairMarketDecision);
 
 
 router.post(
   "/clearExposureByMarketId",
   verifyToken,
-   isOwnerAndStaff,
+  isOwnerAndStaff,
   decisionController.clearExposureByMarketId
 );
 
@@ -47,14 +47,14 @@ router.post(
 router.post(
   "/dateWiseLedgerAndPosition",
   verifyToken,
-   isOwnerAndStaff,
+  isOwnerAndStaff,
   decisionController.dateWiseLedgerAndPosition
 );
 
 router.post(
   "/manualBetfairDecision",
   verifyToken,
-   isOwnerAndStaff,
+  isOwnerAndStaff,
   decisionController.manualBetfairDecision
 );
 

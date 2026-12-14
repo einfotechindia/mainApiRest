@@ -38,4 +38,16 @@ module.exports = {
       return SendResponse(res, "error", msg);
     }
   },
+  getBlockReport: async (req, res) => {
+    try {
+      let resData = await GameSportsSettingService.getBlockReport(
+        req.body,
+        req.loggedInUser
+      );
+      return SendResponse(res, resData.status, resData.message, resData.data);
+    } catch (err) {
+      var msg = err.message || "SOMETHING_WENT_WRONG_IN_GAME_SPORTS_SETTING_BLOCK_REPORT";
+      return SendResponse(res, "error", msg);
+    }
+  },
 };

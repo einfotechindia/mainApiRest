@@ -248,6 +248,7 @@ const CrickTransactionLogModel = mongoose.model(
       // UserReport/dashboard — profitLoss queries by date
       { key: { transactionType: 1, date: 1 } },
       { key: { marketType: 1, date: 1 } },
+      { key: { betId: 1 } },
     ];
 
     for (const index of neededIndexes) {

@@ -874,6 +874,9 @@ const oddsCommissionHelper = (profitLoss, matchShareArray, oddsType = {}) => {
     ownerComm: 0,
   };
 
+
+  _d(profitLoss , "profitLossprofitLossprofitLossprofitLossprofitLoss")
+
   // if (oddsType && oddsType == "matchOdds") {
   //   if (profitLoss > 0) {
   //     returnData.clientComm =

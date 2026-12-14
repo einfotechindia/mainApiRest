@@ -53,6 +53,10 @@ const SportsSettingSchema = new mongoose.Schema(
       type: Boolean,
       default: true,
     },
+     isBookmaker: {
+      type: Boolean,
+      default: true,
+    },
       isFancy: {
       type: Boolean,
       default: true,

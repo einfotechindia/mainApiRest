@@ -839,6 +839,7 @@ const dayWiseMatkaReport = async (req, res) => {
         createdAt: { $first: "$createdAt" },
         eventName: { $first: "$eventName" },
         eventId: { $first: "$eventId" },
+        result: { $first: "$result" },
       },
     },
     {
@@ -998,6 +999,48 @@ const updateMatkaTypes = async (req, res) => {
     return SendResponse(res, "success", "matka types updated successfully");
   } else {
     return matkaGameList;
+  }
+};
+
+// operating panel /app/matkaGameType: a new game type (updateMatkaTypes only changes an existing one: its
+// "$upsert" option is not a mongoose option, so it never inserts). Owner and staff.
+// body: { gameType: string (unique, case-insensitive), timesAmount: number >= 0 }
+const createMatkaGameType = async (req, res) => {
+  try {
+    const loginData = req.loggedInUser || {};
+    if (loginData.userType !== "owner" && loginData.userType !== "staff") {
+      return SendResponse(res, "error", "Unauthorized Access");
+    }
+    const bodyData = req.body || {};
+    const gameType = typeof bodyData.gameType === "string" ? bodyData.gameType.trim() : "";
+    const timesAmount = Number(bodyData.timesAmount);
+    if (!gameType) {
+      return SendResponse(res, "error", "gameType Is Required");
+    }
+    if (gameType.length > 50) {
+      return SendResponse(res, "error", "gameType can be at most 50 characters");
+    }
+    if (bodyData.timesAmount === undefined || bodyData.timesAmount === "" || !Number.isFinite(timesAmount) || timesAmount < 0) {
+      return SendResponse(res, "error", "timesAmount must be a number of 0 or more");
+    }
+
+    const escaped = gameType.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const exists = await matkaGameType.findOne({ gameType: { $regex: `^${escaped}$`, $options: "i" } }).lean();
+    if (exists) {
+      return SendResponse(res, "error", `game type "${exists.gameType}" already exists`);
+    }
+
+    const created = await matkaGameType.create({ gameType, timesAmount });
+
+    // same redis keys as updateMatkaTypes
+    const matkaGameList = await matkaGameType.find();
+    await client.set(`matkaGameType`, JSON.stringify(matkaGameList));
+    await client.set(`matkaGameType_${created.gameType}`, JSON.stringify(created));
+
+    return SendResponse(res, "success", `game type ${created.gameType} created`, created);
+  } catch (error) {
+    console.error("createMatkaGameType error:", error);
+    return SendResponse(res, "error", "could not create the game type, please try again");
   }
 };
 
@@ -1302,6 +1345,7 @@ module.exports = {
   countMatkaBets,
   getProfitLossPosMatka,
   updateMatkaTypes,
+  createMatkaGameType,
   getResultPanelList,
   matkaReportByUser,
   matkaBetDelete,

@@ -226,6 +226,7 @@ const sessionDecision = async (req, res) => {
       if (sessionData.gtype && sessionData.gtype != "") {
         gtype = sessionData.gtype
       }
+      
       if (!hasKey) {
         sessionData.profitLossAmount = 0;
         finalClientArray[sessionData.userId] = {
@@ -294,8 +295,6 @@ const sessionDecision = async (req, res) => {
         }
 
         if (isFancyTurnoverCut) {
-          // Yes and No bets on the same run and odds cut each other: equal amounts cancel, otherwise only the
-          // difference counts. The turnover gets the change of |Yes - No| that this bet makes for its run + odds.
           if (!turnoverBook[turnoverKey]) {
             turnoverBook[turnoverKey] = { Y: 0, N: 0 };
           }
@@ -356,8 +355,6 @@ const sessionDecision = async (req, res) => {
         commissionCut = Number(matchedManager.commissionCut)/100
       }
     }
-    
-
     
 
     let insertTransactionLog = [];
@@ -1190,7 +1187,6 @@ const oddsDecision = async (req, res) => {
   if (bodyData.decisionSelectionIdArray) {
     decisionSelectionIdArray = bodyData.decisionSelectionIdArray
   }
-
 
 
 
